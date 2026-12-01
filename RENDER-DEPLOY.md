@@ -1,35 +1,22 @@
-# Nylarion Studios — Render Deployment
+# Nylarion Studios — Render Deployment Guide
 
-This project is configured as a single Render Node.js Web Service. The same service serves the website and the `/api/chat` backend, so the public URL can be shared with other people.
+Nylarion Studios runs as a single Node.js 24 Web Service serving the Vite-built React/Three.js frontend (`dist/`), hardened REST/SSE APIs, and SQLite WAL persistence.
 
-## Render settings
+## Render Service Settings
+- **Runtime:** Node (`>=20`, recommended Node 24)
+- **Build Command:** `npm install && npm run build`
+- **Start Command:** `npm start`
+- **Health Check Path:** `/api/health`
 
-- Service type: Web Service
-- Runtime: Node
-- Build Command: `npm install`
-- Start Command: `npm start`
-- Health Check Path: `/api/health`
+## Required Production Environment Variables
+1. `NODE_ENV=production`
+2. `TRUST_PROXY=true`
+3. `CORS_ORIGIN=https://nylarion-studios.onrender.com` (and any custom domain)
+4. `OPENAI_API_KEY` — OpenAI / compatible API key (server-side only; never exposed to client)
+5. `OPENAI_MODEL=gpt-6-luna` (or your configured compatible model)
+6. `ADMIN_USERNAME=admin`
+7. `ADMIN_PASSWORD_HASH` — generate locally with `npm run create-admin` (scrypt hash; never store plaintext passwords)
+8. `SESSION_SECRET` — random 64-char hex string
 
-A `render.yaml` file is included with these settings.
-
-## Environment variables
-
-In Render, add:
-
-- `OPENAI_API_KEY` = your new OpenAI API key
-- `OPENAI_MODEL` = `gpt-6-luna`
-
-Do NOT put the API key into `index.html`, `js/main.js`, GitHub, or this ZIP. Render environment variables are available to the service at runtime.
-
-## Deploy from GitHub
-
-1. Create a GitHub repository and upload the contents of this project.
-2. In Render, choose New → Web Service and connect the repository.
-3. Render can use the included `render.yaml`, or enter the settings above manually.
-4. Add `OPENAI_API_KEY` in the Render Environment settings.
-5. Deploy.
-6. Open the generated `onrender.com` URL and test the chatbot.
-
-## Health check
-
-Open `<your-render-url>/api/health` after deployment. It should report `backend: true`, `provider: openai`, and `aiConfigured: true` when the key is configured.
+## Persistent Disk Note
+On Render Free plans, local filesystem storage resets across deploys. Attach a small Render Persistent Disk mounted at `/var/data` and set `SQLITE_PATH=/var/data/nylarion.db`, or configure external persistence (`MONGODB_URI`) when ready.

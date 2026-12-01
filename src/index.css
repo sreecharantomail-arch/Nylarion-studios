@@ -1,0 +1,65 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    background-color: #03050c;
+    color: #eef4ff;
+  }
+
+  body {
+    font-family: 'Inter', system-ui, sans-serif;
+    background: radial-gradient(circle at 50% 0%, #091330 0%, #040712 45%, #020309 100%);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  *:focus-visible {
+    outline: 2px solid #00e8ff;
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.ny-panel {
+  background: linear-gradient(155deg, rgba(11, 18, 42, 0.88), rgba(4, 7, 19, 0.94));
+  border: 1px solid rgba(56, 189, 248, 0.16);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.ny-panel-gold {
+  background: linear-gradient(155deg, rgba(16, 22, 46, 0.9), rgba(5, 8, 20, 0.96));
+  border: 1px solid rgba(226, 184, 87, 0.28);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55), 0 0 36px rgba(226, 184, 87, 0.08);
+}
+
+.ny-heading-gradient {
+  background: linear-gradient(135deg, #ffffff 0%, #c6ecff 52%, #f7d889 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.ny-divider {
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(0, 232, 255, 0.35), rgba(226, 184, 87, 0.4), transparent);
+}
+

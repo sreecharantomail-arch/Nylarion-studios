@@ -1,17 +1,46 @@
 {
-  "name": "nylarion-studios-api-ai",
-  "version": "1.0.0",
+  "name": "nylarion-studios",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "vite",
+    "dev:server": "node --watch server.js",
+    "build": "vite build",
     "start": "node server.js",
-    "dev": "node --watch server.js"
+    "typecheck": "tsc --noEmit",
+    "create-admin": "node scripts/create-admin.mjs",
+    "test:api": "node --test tests/api.test.mjs",
+    "test:e2e": "node tests/e2e.spec.mjs",
+    "load-test": "node scripts/load-test.mjs"
   },
   "dependencies": {
+    "@react-three/drei": "^9.117.3",
+    "@react-three/fiber": "^8.17.10",
+    "compression": "^1.7.5",
     "cors": "^2.8.5",
     "dotenv": "^16.6.1",
     "express": "^5.1.0",
-    "openai": "^6.16.0"
+    "gsap": "^3.12.5",
+    "helmet": "^8.0.0",
+    "lucide-react": "^0.468.0",
+    "openai": "^6.16.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^7.1.1",
+    "three": "^0.169.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@types/three": "^0.169.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "playwright": "^1.50.0",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.6"
   },
   "engines": {
     "node": ">=20"

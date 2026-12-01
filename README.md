@@ -1,57 +1,30 @@
-# Nylarion Studios — API AI Backend
+# Nylarion Studios — Official Web Universe
 
-This version uses the OpenAI Responses API instead of local Ollama. Nylarion-specific facts are grounded in `nylarion-data.json`, and the browser speaks the AI reply while the assistant answer stays voice-only in the UI.
+Official website and interactive 3D fantasy showcase for **Nylarion Studios** (`nylarionstudios@gmail.com`).
 
-## Requirements
-- Node.js 18+
-- An OpenAI API key
+## Architecture Highlights
+- **Frontend:** React 18, TypeScript, Vite, Tailwind CSS, Three.js / React Three Fiber / Drei, GSAP.
+- **3D Horse & Five Realms:** Genuine `THREE.AnimationMixer` skeletal animation pipeline (`public/models/nylarion-horse.glb` primary artist slot + `public/models/nylarion-horse-preview.glb` 20-bone skinned GLB compiled from the studio's Tripo mesh) traversing five connected chapters (*Celestial Arrival*, *Enchanted Forest*, *Legendary Forest Path*, *Ancient Fantasy City*, *Kingdom Reveal*).
+- **Backend & Security:** Node.js 24, Express 5, built-in `node:sqlite` (WAL mode), Helmet CSP, strict CORS, sliding-window rate limits, scrypt-hashed Admin auth + HttpOnly signed sessions + CSRF validation, and validated uploads.
+- **AI Suite:** Server-side OpenAI Responses API grounding for **Nylarion AI Studio Guide** (SSE streaming + optional user-triggered Voice Companion) and **Idea Forge**, anchored in verified studio facts with graceful fallback when `OPENAI_API_KEY` is absent.
 
-## Setup
-
+## Quick Local Setup
 ```powershell
 npm install
 copy .env.example .env
-```
-
-Open `.env` and set:
-
-```env
-OPENAI_API_KEY=your_real_openai_api_key
-OPENAI_MODEL=gpt-6-luna
-PORT=3000
-```
-
-Keep the API key in `.env`. Never put it in `js/main.js`, `index.html`, or any public frontend file.
-
-Start:
-
-```powershell
+npm run create-admin   # paste generated ADMIN_PASSWORD_HASH into .env
+npm run build
 npm start
 ```
+Then open `http://localhost:3000`.
 
-Open:
+## Development Mode (Frontend HMR + Backend Watch)
+Terminal 1: `npm run dev:server` (port `3000`)  
+Terminal 2: `npm run dev` (port `5173`, proxying `/api` and `/uploads`)
 
-`http://localhost:3000`
-
-Health check:
-
-`http://localhost:3000/api/health`
-
-The health response should show `provider: "openai"` and `aiConfigured: true`.
-
-## How the chatbot works
-
-User question → Node.js backend → OpenAI Responses API + Nylarion knowledge base → answer → browser speech synthesis.
-
-The backend keeps the OpenAI key server-side. The frontend never receives the key.
-
-## Render deployment
-
-This is deployment-ready as a single Render Web Service. Use `npm install` as the Build Command and `npm start` as the Start Command, then set `OPENAI_API_KEY` and `OPENAI_MODEL` in Render Environment Variables. See `RENDER-DEPLOY.md`.
-
-
-### Welcome Voice Behavior
-- The robot attempts a welcome voice automatically shortly after the webpage opens.
-- If the browser blocks autoplay speech, the first click/touch anywhere on the page automatically unlocks and plays the welcome.
-- The welcome is spoken only once per page load.
-- Clicking the flying robot then opens the AI chat without repeating the welcome.
+## Verification Commands
+- `npm run typecheck` — TypeScript strict verification
+- `npm run build` — Production Vite bundle build
+- `npm run test:api` — Backend API, auth, validation & security integration suite
+- `npm run test:e2e` — Playwright browser suite across desktop & mobile viewports
+- `npm run load-test` — Local concurrency & latency verification benchmark
