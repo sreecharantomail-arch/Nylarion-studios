@@ -1,4 +1,7 @@
 import type { ChapterId } from '../../types/studio';
+import { getTrailCenterX, getTrailTangentYaw, sampleTerrainY } from '../forest/forestTerrain';
+
+export { sampleTerrainY };
 
 export type HorseGait = 'Idle' | 'Walk' | 'Trot' | 'Gallop' | 'TurnLeft' | 'TurnRight' | 'Stop';
 
@@ -31,109 +34,101 @@ export interface RealmMarker {
   ctaLabel: string;
 }
 
-export function sampleTerrainY(x: number, z: number): number {
-  // Smooth gentle forest ridge keeping the central path natural and predictable
-  const centerPathMask = Math.min(1, Math.abs(x) / 6.5);
-  const gentleRoll = Math.sin(z * 0.065) * 0.25 + Math.cos(x * 0.14) * 0.12;
-  const sideHills = centerPathMask * (Math.sin(x * 0.22 + z * 0.08) * 1.1 + 0.65);
-  return gentleRoll * 0.35 + sideHills;
-}
-
 export const CHAPTERS: Record<ChapterId, ChapterConfig> = {
   1: {
     id: 1,
     roman: 'I',
-    name: 'Celestial Arrival',
-    subtitle: 'Awakening the Nylarion Universe',
+    name: 'Forest Entrance',
+    subtitle: 'Celestial Arrival — Nylarion Realm',
     description:
-      'Out of deep sapphire shadow and golden starlight emerges the armored guardian of Nylarion Studios.',
-    horsePos: [0, 26],
-    horseYaw: Math.PI * 0.14,
+      'Golden sunlight pierces ancient Scots pines at the threshold of Nylarion Studios, awakening our armored white guardian.',
+    horsePos: [getTrailCenterX(26), 26],
+    horseYaw: getTrailTangentYaw(26) + 0.14,
     defaultGait: 'Idle',
-    camOffset: [4.2, 2.3, 4.9],
-    lookOffset: [0, 1.05, 0.2],
-    fogColor: '#040817',
-    fogNear: 12,
-    fogFar: 58,
-    skyTop: '#030614',
-    ambientIntensity: 0.45,
+    camOffset: [3.9, 2.15, 5.4],
+    lookOffset: [-0.2, 1.85, -3.6],
+    fogColor: '#13263a',
+    fogNear: 24,
+    fogFar: 98,
+    skyTop: '#0d2240',
+    ambientIntensity: 0.78,
   },
   2: {
     id: 2,
     roman: 'II',
-    name: 'Enchanted Forest',
+    name: 'Ancient Forest',
     subtitle: 'Where Worlds Take Root',
     description:
-      'Crossing ancient sapphire groves veiled in nocturnal mist and drifting arcane embers.',
-    horsePos: [0.4, 4],
-    horseYaw: Math.PI,
+      'Deep emerald fir groves, weathered stone ruins, fallen timber, and mossy roots veil the hidden sanctuary path.',
+    horsePos: [getTrailCenterX(4), 4],
+    horseYaw: getTrailTangentYaw(4),
     defaultGait: 'Walk',
-    camOffset: [-4.6, 2.5, 5.4],
-    lookOffset: [0, 1.0, -1.0],
-    fogColor: '#050d22',
-    fogNear: 10,
-    fogFar: 52,
-    skyTop: '#040a1d',
-    ambientIntensity: 0.52,
+    camOffset: [-4.2, 2.25, 5.8],
+    lookOffset: [0.3, 1.95, -4.5],
+    fogColor: '#10242c',
+    fogNear: 20,
+    fogFar: 86,
+    skyTop: '#0a1c33',
+    ambientIntensity: 0.72,
   },
   3: {
     id: 3,
     roman: 'III',
-    name: 'Legendary Forest Path',
-    subtitle: 'Five Pillars of the Studio',
+    name: 'Waterfall Sanctuary',
+    subtitle: 'Sacred Brook & Studio Waystones',
     description:
-      'Follow the illuminated waystones along the forest trail to discover Nylarion’s identity, vision, technology, and games.',
-    horsePos: [-0.4, -22],
-    horseYaw: Math.PI,
+      'Crossing the crystal stone ford below a cliffside cascade surrounded by mossy granite boulders, ferns, and glowing waystones.',
+    horsePos: [getTrailCenterX(-26), -26],
+    horseYaw: getTrailTangentYaw(-26) - 0.16,
     defaultGait: 'Trot',
-    camOffset: [5.0, 2.8, 6.2],
-    lookOffset: [0, 1.0, -2.5],
-    fogColor: '#07122b',
-    fogNear: 12,
-    fogFar: 64,
-    skyTop: '#060f26',
-    ambientIntensity: 0.62,
+    camOffset: [5.4, 2.6, 5.8],
+    lookOffset: [-4.2, 1.9, -1.6],
+    fogColor: '#132a3e',
+    fogNear: 24,
+    fogFar: 96,
+    skyTop: '#10294a',
+    ambientIntensity: 0.84,
   },
   4: {
     id: 4,
     roman: 'IV',
-    name: 'Ancient Fantasy City',
-    subtitle: 'Architecture of Craft & Scale',
+    name: 'Flower Valley',
+    subtitle: 'Sunlit Clearing of Craft',
     description:
-      'Sapphire spires and gilded bridgework rise from the valley mist, reflecting our dedication to craft and player-first engineering.',
-    horsePos: [0, -50],
-    horseYaw: Math.PI,
+      'Wildflower meadows and flowering jacaranda boughs open around a sunlit alpine bowl brimming with color and movement.',
+    horsePos: [getTrailCenterX(-51), -51],
+    horseYaw: getTrailTangentYaw(-51),
     defaultGait: 'Gallop',
-    camOffset: [5.6, 3.3, 7.6],
-    lookOffset: [0, 1.6, -7.0],
-    fogColor: '#081330',
-    fogNear: 16,
-    fogFar: 78,
-    skyTop: '#081538',
-    ambientIntensity: 0.7,
+    camOffset: [4.2, 2.35, 6.2],
+    lookOffset: [0, 1.75, -7.2],
+    fogColor: '#1b314a',
+    fogNear: 26,
+    fogFar: 108,
+    skyTop: '#183760',
+    ambientIntensity: 0.9,
   },
   5: {
     id: 5,
     roman: 'V',
-    name: 'Kingdom Reveal',
-    subtitle: 'The Living Studio Citadel',
+    name: 'Legendary Trail',
+    subtitle: 'Citadel & Living Kingdom Reveal',
     description:
-      'At the heart of Nylarion stands the central citadel. Inspect any glowing beacon to jump directly into our games, dev journal, or AI Forge.',
-    horsePos: [0, -76],
-    horseYaw: Math.PI * 0.85,
+      'Follow the elevated mountain ridge through the Sanctuary Archway toward the glowing citadel portals of Nylarion Studios.',
+    horsePos: [getTrailCenterX(-64), -64],
+    horseYaw: Math.PI * 0.94,
     defaultGait: 'Idle',
-    camOffset: [0.6, 4.4, 11.2],
-    lookOffset: [0, 2.2, -6.5],
-    fogColor: '#06112b',
-    fogNear: 18,
-    fogFar: 92,
-    skyTop: '#050d24',
-    ambientIntensity: 0.78,
+    camOffset: [1.5, 2.85, 8.2],
+    lookOffset: [0, 3.0, -18.5],
+    fogColor: '#0e1d3b',
+    fogNear: 28,
+    fogFar: 122,
+    skyTop: '#081734',
+    ambientIntensity: 0.86,
   },
 };
 
 export const REALM_MARKERS: RealmMarker[] = [
-  // Chapter 3 Interactive Waystones (Studio Identity, Vision, Game Dev, Creative Tech, Current Projects)
+  // Chapter 3 Interactive Waystones along the Sanctuary Brook & Trail
   {
     id: 'waystone-identity',
     chapter: 3,
@@ -141,7 +136,7 @@ export const REALM_MARKERS: RealmMarker[] = [
     category: 'Waystone I',
     summary:
       'Founded in 2026 under the banner "Play Beyond Reality." — an independent studio uniting imagination and discipline.',
-    position: [-3.6, sampleTerrainY(-3.6, -15) + 1.4, -15],
+    position: [getTrailCenterX(-15) - 3.6, sampleTerrainY(getTrailCenterX(-15) - 3.6, -15) + 1.4, -15],
     targetRoute: '/about',
     ctaLabel: 'Read Studio Story',
   },
@@ -152,7 +147,7 @@ export const REALM_MARKERS: RealmMarker[] = [
     category: 'Waystone II',
     summary:
       'Quality over quantity: growing into a globally respected independent studio built on Creativity, Innovation, Quality, and Community.',
-    position: [3.8, sampleTerrainY(3.8, -19) + 1.4, -19],
+    position: [getTrailCenterX(-19) + 3.6, sampleTerrainY(getTrailCenterX(-19) + 3.6, -19) + 1.4, -19],
     targetRoute: '/process',
     ctaLabel: 'View Creative Process',
   },
@@ -163,7 +158,7 @@ export const REALM_MARKERS: RealmMarker[] = [
     category: 'Waystone III',
     summary:
       'Authoritative multiplayer in Godot 4.7 (HIDZY) and open-world C++ systems in Unreal Engine 5.8 (Equinox).',
-    position: [-4.0, sampleTerrainY(-4.0, -24) + 1.4, -24],
+    position: [getTrailCenterX(-24) - 3.8, sampleTerrainY(getTrailCenterX(-24) - 3.8, -24) + 1.5, -24],
     targetRoute: '/journal',
     ctaLabel: 'Open Dev Journal',
   },
@@ -174,7 +169,7 @@ export const REALM_MARKERS: RealmMarker[] = [
     category: 'Waystone IV',
     summary:
       'Combining real-time 3D web experiences, Kotlin Android plugins, Node.js microservices, and grounded AI systems.',
-    position: [3.9, sampleTerrainY(3.9, -28) + 1.4, -28],
+    position: [getTrailCenterX(-29) + 3.8, sampleTerrainY(getTrailCenterX(-29) + 3.8, -29) + 1.5, -29],
     targetRoute: '/technology',
     ctaLabel: 'Explore Technology',
   },
@@ -185,7 +180,7 @@ export const REALM_MARKERS: RealmMarker[] = [
     category: 'Waystone V',
     summary:
       'Explore HIDZY (Testing Ready v1.0.0), Equinox (Active UE5 Development), and NEMESIS (Concept Stage).',
-    position: [0.2, sampleTerrainY(0.2, -33) + 1.6, -33],
+    position: [getTrailCenterX(-34) - 3.0, sampleTerrainY(getTrailCenterX(-34) - 3.0, -34) + 1.5, -34],
     targetRoute: '/games',
     ctaLabel: 'Enter Game Portfolio',
   },
@@ -232,4 +227,3 @@ export const REALM_MARKERS: RealmMarker[] = [
     ctaLabel: 'Join Community',
   },
 ];
-

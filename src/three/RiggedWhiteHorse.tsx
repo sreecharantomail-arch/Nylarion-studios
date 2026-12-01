@@ -3,6 +3,12 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { sampleTerrainY, type HorseGait } from './chapters/chapterConfigs';
+import {
+  getTrailCenterX,
+  sampleTerrainSlope,
+  steerForestHorseTarget,
+  type ObstacleCircle,
+} from './forest/forestTerrain';
 
 export interface HorseAssetReport {
   source: 'artist' | 'preview' | 'loading' | 'error';
@@ -11,10 +17,17 @@ export interface HorseAssetReport {
   clips: string[];
 }
 
+export interface HorseLiveTransform {
+  position: THREE.Vector3;
+  yaw: number;
+}
+
 interface Props {
   targetPosition: [number, number];
   targetYaw: number;
   gait: HorseGait;
+  obstacles?: ObstacleCircle[];
+  liveTransformRef?: React.MutableRefObject<HorseLiveTransform>;
   paused?: boolean;
   onHoofStep?: (intensity: number) => void;
   onAssetReady?: (report: HorseAssetReport) => void;
@@ -53,6 +66,8 @@ export const RiggedWhiteHorse: React.FC<Props> = ({
   targetPosition,
   targetYaw,
   gait,
+  obstacles = [],
+  liveTransformRef,
   paused = false,
   onHoofStep,
   onAssetReady,
@@ -67,6 +82,8 @@ export const RiggedWhiteHorse: React.FC<Props> = ({
 
   const currentPosRef = useRef(new THREE.Vector3(targetPosition[0], sampleTerrainY(targetPosition[0], targetPosition[1]), targetPosition[1]));
   const currentYawRef = useRef(targetYaw);
+  const currentPitchRef = useRef(0);
+  const currentRollRef = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -181,29 +198,48 @@ export const RiggedWhiteHorse: React.FC<Props> = ({
     const group = groupRef.current;
     if (!group) return;
 
-    // Smooth locomotion toward chapter/waypoint target with dynamic gait & turning
+    // Smooth trail-following locomotion toward chapter/waypoint target without obstacle clipping
     const cur = currentPosRef.current;
-    const dx = targetPosition[0] - cur.x;
-    const dz = targetPosition[1] - cur.z;
+    const rawGoalDist = Math.hypot(targetPosition[0] - cur.x, targetPosition[1] - cur.z);
+
+    // When jumping across distant areas (>12m), reposition to a scenic 3.5m trail approach so horse arrives briskly
+    if (rawGoalDist > 12.0) {
+      const zSign = targetPosition[1] < cur.z ? 1 : -1;
+      const appZ = targetPosition[1] + zSign * 3.5;
+      const appX = getTrailCenterX(appZ);
+      cur.set(appX, sampleTerrainY(appX, appZ), appZ);
+      currentYawRef.current = Math.atan2(targetPosition[0] - appX, targetPosition[1] - appZ);
+    }
+
+    const [steerX, steerZ] = steerForestHorseTarget(
+      cur.x,
+      cur.z,
+      targetPosition[0],
+      targetPosition[1],
+      obstacles
+    );
+    const goalDist = Math.hypot(targetPosition[0] - cur.x, targetPosition[1] - cur.z);
+    const dx = steerX - cur.x;
+    const dz = steerZ - cur.z;
     const dist = Math.hypot(dx, dz);
 
     let effectiveGait: HorseGait = gait;
 
-    if (dist > 0.18) {
+    if (goalDist > 0.22 && dist > 0.05) {
       const moveAngle = Math.atan2(dx, dz);
       const yawDelta = normalizeAngleDiff(moveAngle, currentYawRef.current);
-      currentYawRef.current += yawDelta * Math.min(1, dt * 4.2);
+      currentYawRef.current += yawDelta * Math.min(1, dt * 4.4);
 
-      const speed = dist > 12 ? 9.5 : dist > 4 ? 5.2 : 2.6;
-      const step = Math.min(dist, speed * dt);
+      const speed = goalDist > 12 ? 9.6 : goalDist > 4 ? 5.2 : 2.6;
+      const step = Math.min(goalDist, speed * dt);
       cur.x += (dx / dist) * step;
       cur.z += (dz / dist) * step;
 
       if (Math.abs(yawDelta) > 0.55) {
         effectiveGait = yawDelta > 0 ? 'TurnLeft' : 'TurnRight';
-      } else if (dist > 10) {
+      } else if (goalDist > 10) {
         effectiveGait = 'Gallop';
-      } else if (dist > 3.5) {
+      } else if (goalDist > 3.5) {
         effectiveGait = 'Trot';
       } else {
         effectiveGait = 'Walk';
@@ -222,12 +258,23 @@ export const RiggedWhiteHorse: React.FC<Props> = ({
       switchClip(effectiveGait);
     }
 
-    // Ground contact height following sculpted realm terrain
+    // Ground contact + subtle terrain-conformed pitch & roll across slopes
     const groundY = sampleTerrainY(cur.x, cur.z);
-    cur.y = THREE.MathUtils.lerp(cur.y, groundY, Math.min(1, dt * 10));
+    cur.y = THREE.MathUtils.lerp(cur.y, groundY, Math.min(1, dt * 12));
+    const { pitch, roll } = sampleTerrainSlope(cur.x, cur.z, currentYawRef.current);
+    currentPitchRef.current = THREE.MathUtils.lerp(currentPitchRef.current, pitch, Math.min(1, dt * 8));
+    currentRollRef.current = THREE.MathUtils.lerp(currentRollRef.current, roll, Math.min(1, dt * 8));
 
     group.position.copy(cur);
+    group.rotation.order = 'YXZ';
     group.rotation.y = currentYawRef.current;
+    group.rotation.x = currentPitchRef.current;
+    group.rotation.z = currentRollRef.current;
+
+    if (liveTransformRef) {
+      liveTransformRef.current.position.copy(cur);
+      liveTransformRef.current.yaw = currentYawRef.current;
+    }
 
     // Advance skeletal AnimationMixer
     if (mixerRef.current) {

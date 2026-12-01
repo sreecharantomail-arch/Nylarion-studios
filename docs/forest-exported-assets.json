@@ -1,0 +1,252 @@
+[
+  {
+    "file": "pine_hero_01.glb",
+    "triangles": 6970,
+    "size_kb": 190.4,
+    "dimensions_m": [
+      2.6,
+      16.64,
+      3.14
+    ]
+  },
+  {
+    "file": "pine_hero_02.glb",
+    "triangles": 6935,
+    "size_kb": 186.9,
+    "dimensions_m": [
+      2.65,
+      12.61,
+      3.03
+    ]
+  },
+  {
+    "file": "fir_hero_01.glb",
+    "triangles": 11098,
+    "size_kb": 828.8,
+    "dimensions_m": [
+      5.9,
+      17.6,
+      8.17
+    ]
+  },
+  {
+    "file": "pine_sapling.glb",
+    "triangles": 4326,
+    "size_kb": 102.4,
+    "dimensions_m": [
+      1.06,
+      1.29,
+      0.86
+    ]
+  },
+  {
+    "file": "fir_sapling.glb",
+    "triangles": 3101,
+    "size_kb": 212.2,
+    "dimensions_m": [
+      1.49,
+      1.32,
+      1.46
+    ]
+  },
+  {
+    "file": "jacaranda_tree.glb",
+    "triangles": 6635,
+    "size_kb": 287.4,
+    "dimensions_m": [
+      11.55,
+      11.51,
+      9.37
+    ]
+  },
+  {
+    "file": "woodland_tree.glb",
+    "triangles": 8254,
+    "size_kb": 321.9,
+    "dimensions_m": [
+      1.79,
+      3.65,
+      2.53
+    ]
+  },
+  {
+    "file": "island_tree.glb",
+    "triangles": 5304,
+    "size_kb": 301.5,
+    "dimensions_m": [
+      3.26,
+      3.54,
+      3.16
+    ]
+  },
+  {
+    "file": "fern_cluster_01.glb",
+    "triangles": 1022,
+    "size_kb": 50.7,
+    "dimensions_m": [
+      0.97,
+      0.42,
+      0.84
+    ]
+  },
+  {
+    "file": "fern_cluster_02.glb",
+    "triangles": 816,
+    "size_kb": 23.4,
+    "dimensions_m": [
+      0.58,
+      0.22,
+      0.6
+    ]
+  },
+  {
+    "file": "grass_tuft_forest.glb",
+    "triangles": 1309,
+    "size_kb": 89.0,
+    "dimensions_m": [
+      0.51,
+      0.51,
+      0.51
+    ]
+  },
+  {
+    "file": "grass_tuft_meadow.glb",
+    "triangles": 1215,
+    "size_kb": 42.2,
+    "dimensions_m": [
+      0.61,
+      0.54,
+      0.59
+    ]
+  },
+  {
+    "file": "shrub_flower.glb",
+    "triangles": 694,
+    "size_kb": 21.9,
+    "dimensions_m": [
+      0.39,
+      0.49,
+      0.41
+    ]
+  },
+  {
+    "file": "shrub_woodland.glb",
+    "triangles": 1790,
+    "size_kb": 52.1,
+    "dimensions_m": [
+      0.24,
+      0.76,
+      0.28
+    ]
+  },
+  {
+    "file": "moss_patch.glb",
+    "triangles": 560,
+    "size_kb": 57.1,
+    "dimensions_m": [
+      0.86,
+      1.36,
+      0.77
+    ]
+  },
+  {
+    "file": "moss_rock_01.glb",
+    "triangles": 1654,
+    "size_kb": 39.8,
+    "dimensions_m": [
+      1.31,
+      0.87,
+      2.17
+    ]
+  },
+  {
+    "file": "moss_rock_02.glb",
+    "triangles": 1057,
+    "size_kb": 29.3,
+    "dimensions_m": [
+      1.42,
+      1.18,
+      1.31
+    ]
+  },
+  {
+    "file": "boulder_granite.glb",
+    "triangles": 1100,
+    "size_kb": 31.9,
+    "dimensions_m": [
+      1.57,
+      1.03,
+      2.34
+    ]
+  },
+  {
+    "file": "cliff_wall.glb",
+    "triangles": 9461,
+    "size_kb": 410.1,
+    "dimensions_m": [
+      12.21,
+      3.92,
+      6.61
+    ]
+  },
+  {
+    "file": "cliff_gorge.glb",
+    "triangles": 11958,
+    "size_kb": 800.9,
+    "dimensions_m": [
+      15.48,
+      10.12,
+      4.8
+    ]
+  },
+  {
+    "file": "fallen_log.glb",
+    "triangles": 3252,
+    "size_kb": 227.7,
+    "dimensions_m": [
+      4.41,
+      1.06,
+      0.95
+    ]
+  },
+  {
+    "file": "dead_log_pine.glb",
+    "triangles": 2404,
+    "size_kb": 134.8,
+    "dimensions_m": [
+      4.6,
+      0.41,
+      0.44
+    ]
+  },
+  {
+    "file": "tree_roots.glb",
+    "triangles": 2820,
+    "size_kb": 211.4,
+    "dimensions_m": [
+      3.41,
+      0.27,
+      1.7
+    ]
+  },
+  {
+    "file": "ancient_ruins_01.glb",
+    "triangles": 13994,
+    "size_kb": 1022.8,
+    "dimensions_m": [
+      7.98,
+      5.6,
+      8.01
+    ]
+  },
+  {
+    "file": "ancient_ruins_02.glb",
+    "triangles": 10429,
+    "size_kb": 753.9,
+    "dimensions_m": [
+      5.34,
+      3.97,
+      3.93
+    ]
+  }
+]

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
@@ -20,60 +20,86 @@ import {
   type HorseGait,
   type RealmMarker,
 } from './chapters/chapterConfigs';
+import { generateForestLayout } from './forest/forestTerrain';
 import { RealmEnvironment } from './RealmEnvironment';
-import { RiggedWhiteHorse, type HorseAssetReport } from './RiggedWhiteHorse';
+import {
+  RiggedWhiteHorse,
+  type HorseAssetReport,
+  type HorseLiveTransform,
+} from './RiggedWhiteHorse';
 
 interface CameraRigProps {
   chapter: ChapterId;
   freeExplore: boolean;
   focusPoint: [number, number, number] | null;
+  horseLiveRef: React.MutableRefObject<HorseLiveTransform>;
   paused: boolean;
 }
 
-const CameraRig: React.FC<CameraRigProps> = ({ chapter, freeExplore, focusPoint, paused }) => {
+const CameraRig: React.FC<CameraRigProps> = ({
+  chapter,
+  freeExplore,
+  focusPoint,
+  horseLiveRef,
+  paused,
+}) => {
   const { camera, scene } = useThree();
   const cfg = CHAPTERS[chapter];
   const targetPos = useRef(new THREE.Vector3());
   const targetLook = useRef(new THREE.Vector3());
+  const currentLook = useRef(
+    new THREE.Vector3(
+      cfg.horsePos[0] + cfg.lookOffset[0],
+      sampleTerrainY(cfg.horsePos[0], cfg.horsePos[1]) + cfg.lookOffset[1],
+      cfg.horsePos[1] + cfg.lookOffset[2]
+    )
+  );
 
   useEffect(() => {
-    scene.fog = new THREE.Fog(cfg.fogColor, cfg.fogNear, cfg.fogFar);
+    scene.fog = new THREE.FogExp2(cfg.fogColor, Math.max(0.0085, 0.72 / cfg.fogFar));
     scene.background = new THREE.Color(cfg.skyTop);
   }, [cfg, scene]);
 
   useFrame((_, rawDelta) => {
     if (paused || freeExplore) return;
     const dt = Math.min(rawDelta, 0.05);
-    const groundY = sampleTerrainY(cfg.horsePos[0], cfg.horsePos[1]);
+    const horsePos = horseLiveRef.current.position;
 
     if (focusPoint) {
-      targetPos.current.set(focusPoint[0] + 4.2, focusPoint[1] + 2.2, focusPoint[2] + 5.6);
+      targetPos.current.set(focusPoint[0] + 4.4, focusPoint[1] + 2.3, focusPoint[2] + 5.8);
       targetLook.current.set(focusPoint[0], focusPoint[1], focusPoint[2]);
     } else {
       targetPos.current.set(
-        cfg.horsePos[0] + cfg.camOffset[0],
-        groundY + cfg.camOffset[1],
-        cfg.horsePos[1] + cfg.camOffset[2]
+        horsePos.x + cfg.camOffset[0],
+        horsePos.y + cfg.camOffset[1],
+        horsePos.z + cfg.camOffset[2]
       );
       targetLook.current.set(
-        cfg.horsePos[0] + cfg.lookOffset[0],
-        groundY + cfg.lookOffset[1],
-        cfg.horsePos[1] + cfg.lookOffset[2]
+        horsePos.x + cfg.lookOffset[0],
+        horsePos.y + cfg.lookOffset[1],
+        horsePos.z + cfg.lookOffset[2]
       );
     }
 
-    camera.position.lerp(targetPos.current, Math.min(1, dt * 2.2));
-    camera.lookAt(targetLook.current);
+    if (camera.position.distanceTo(targetPos.current) > 16) {
+      camera.position.copy(targetPos.current);
+      currentLook.current.copy(targetLook.current);
+    } else {
+      camera.position.lerp(targetPos.current, Math.min(1, dt * 2.8));
+      currentLook.current.lerp(targetLook.current, Math.min(1, dt * 3.8));
+    }
+    camera.lookAt(currentLook.current);
   });
 
+  const live = horseLiveRef.current.position;
   return freeExplore ? (
     <OrbitControls
       enableDamping
       dampingFactor={0.07}
       maxPolarAngle={Math.PI * 0.48}
       minDistance={3.2}
-      maxDistance={28}
-      target={[cfg.horsePos[0], sampleTerrainY(cfg.horsePos[0], cfg.horsePos[1]) + 1.1, cfg.horsePos[1]]}
+      maxDistance={34}
+      target={[live.x, live.y + 1.2, live.z]}
     />
   ) : null;
 };
@@ -98,7 +124,7 @@ interface RealmSceneProps {
 
 export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onEnterStudio }) => {
   const navigate = useNavigate();
-  const { quality, reducedMotion, activeChapter, setActiveChapter } = useStudio();
+  const { quality, reducedMotion, activeChapter, setActiveChapter, guideOpen } = useStudio();
   const { playChime, playHoofStep } = useStudioAudio();
 
   const [webglReady] = useState(hasWebGLSupport);
@@ -148,12 +174,22 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
   }, [guidedTour, activeChapter, setActiveChapter, playChime]);
 
   const chapterConfig = CHAPTERS[activeChapter];
+  const forestLayout = useMemo(() => generateForestLayout(quality), [quality]);
+  const horseLiveRef = useRef<HorseLiveTransform>({
+    position: new THREE.Vector3(
+      CHAPTERS[1].horsePos[0],
+      sampleTerrainY(CHAPTERS[1].horsePos[0], CHAPTERS[1].horsePos[1]),
+      CHAPTERS[1].horsePos[1]
+    ),
+    yaw: CHAPTERS[1].horseYaw,
+  });
+
   const activeGait = manualGait || chapterConfig.defaultGait;
   const targetHorsePos: [number, number] = selectedMarker
-    ? [selectedMarker.position[0] * 0.55, selectedMarker.position[2] + 2.4]
+    ? [selectedMarker.position[0] * 0.65, selectedMarker.position[2] + 2.4]
     : chapterConfig.horsePos;
 
-  const paused = !inViewport || tabHidden || reducedMotion;
+  const paused = !inViewport || tabHidden || reducedMotion || guideOpen;
 
   const handleSelectChapter = (id: ChapterId) => {
     setSelectedMarker(null);
@@ -181,45 +217,61 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
       {webglReady && !reducedMotion ? (
         <Canvas
           shadows={quality !== 'low'}
-          dpr={quality === 'high' ? [1, 2] : quality === 'medium' ? [1, 1.5] : [1, 1]}
+          dpr={quality === 'high' ? [1, 2] : [1, 1]}
           frameloop={paused ? 'never' : 'always'}
-          camera={{ position: [4.2, 3.0, 31], fov: 46, near: 0.2, far: 190 }}
+          gl={{ toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.05 }}
+          camera={{ position: [4.8, 3.2, 31.5], fov: 46, near: 0.25, far: 220 }}
           className="!absolute inset-0 w-full h-full"
         >
-          <ambientLight intensity={chapterConfig.ambientIntensity} color="#8eb8ff" />
+          <hemisphereLight args={['#a9d2ff', '#1c2b1e', chapterConfig.ambientIntensity * 1.15]} />
           <directionalLight
-            position={[18, 28, 24]}
-            intensity={2.1}
-            color="#ffe3a3"
+            position={[24, 42, 12]}
+            intensity={2.65}
+            color="#ffe5aa"
             castShadow={quality !== 'low'}
             shadow-mapSize={quality === 'high' ? [2048, 2048] : [1024, 1024]}
+            shadow-camera-near={1}
+            shadow-camera-far={135}
+            shadow-camera-left={-54}
+            shadow-camera-right={54}
+            shadow-camera-top={54}
+            shadow-camera-bottom={-54}
+            shadow-bias={-0.0005}
           />
-          <directionalLight position={[-16, 10, -25]} intensity={1.3} color="#1f6bff" />
+          <directionalLight position={[-22, 14, -30]} intensity={1.15} color="#347cff" />
+
+          <RiggedWhiteHorse
+            targetPosition={targetHorsePos}
+            targetYaw={chapterConfig.horseYaw}
+            gait={activeGait}
+            obstacles={forestLayout.obstacles}
+            liveTransformRef={horseLiveRef}
+            paused={paused}
+            onHoofStep={(intensity) => playHoofStep(intensity)}
+            onAssetReady={setAssetReport}
+          />
 
           <CameraRig
             chapter={activeChapter}
             freeExplore={freeExplore}
             focusPoint={selectedMarker ? selectedMarker.position : null}
+            horseLiveRef={horseLiveRef}
             paused={paused}
           />
 
           <RealmEnvironment
             quality={quality}
+            layout={forestLayout}
+            activeChapter={activeChapter}
+            skyTopColor={chapterConfig.skyTop}
+            heroReady={assetReport.source !== 'loading'}
+            paused={paused}
             selectedMarkerId={selectedMarker?.id ?? null}
             onSelectMarker={(m) => {
               setSelectedMarker(m);
               setActiveChapter(m.chapter);
               playChime(1.18);
             }}
-          />
-
-          <RiggedWhiteHorse
-            targetPosition={targetHorsePos}
-            targetYaw={chapterConfig.horseYaw}
-            gait={activeGait}
-            paused={paused}
-            onHoofStep={(intensity) => playHoofStep(intensity)}
-            onAssetReady={setAssetReport}
           />
         </Canvas>
       ) : (
