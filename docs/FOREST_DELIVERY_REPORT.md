@@ -63,31 +63,35 @@ Connected Chapters in [`src/three/chapters/chapterConfigs.ts`](../src/three/chap
 
 ---
 
-## 4. Hero Rigged Horse & Camera Exploration
-- Preserved [`src/three/RiggedWhiteHorse.tsx`](../src/three/RiggedWhiteHorse.tsx) (`20 Bones Active` `THREE.AnimationMixer` supporting `Idle`, `Walk`, `Trot`, `Gallop`, `TurnLeft`, `TurnRight`, and `Stop` clips).
-- Integrated trail-spline steering (`steerForestHorseTarget`), obstacle circle avoidance around trees/rocks/ruins, terrain elevation contact (`sampleTerrainY`), and gentle slope alignment (`sampleTerrainSlope` pitch & roll).
-- Connected live transform tracking into [`src/three/RealmScene.tsx`](../src/three/RealmScene.tsx) so both the cinematic third-person follow camera and optional `Free Explore` `OrbitControls` frame the horse smoothly across all five areas.
+## 4. Hero Rigged Horse, Explore Mode & Camera Exploration
+- Rebuilt [`public/models/nylarion-horse-preview.glb`](../public/models/nylarion-horse-preview.glb) via [`scripts/rig-horse-glb.py`](../scripts/rig-horse-glb.py) with **20 active bones** and **9 genuine skeletal animation clips**: `Idle`, `Walk`, `Trot`, `Gallop`, `TurnLeft`, `TurnRight`, `Stop`, `Jump`, and `Land`.
+- Extended [`src/three/RiggedWhiteHorse.tsx`](../src/three/RiggedWhiteHorse.tsx) into a dual-mode controller (`guided` vs `explore`) with smooth acceleration/braking, substepped `resolveHorseCollision` (solid trunk/cliff/ruin perimeter containment + tangent slide + jump-over vaulting across fallen logs and low rocks), terrain elevation contact (`sampleTerrainY`), slope conformance (`sampleTerrainSlope`), and speed-scaled `THREE.AnimationMixer` clip transitions.
+- Added interactive **Explore Mode** in [`src/three/RealmScene.tsx`](../src/three/RealmScene.tsx) and [`src/three/forest/ExploreControlsOverlay.tsx`](../src/three/forest/ExploreControlsOverlay.tsx) supporting `WASD` / Arrow keys, `Shift` sprint/gallop, `Space` jump, mouse/touch drag third-person camera orbit + wheel zoom with anti-clipping (`clampCameraAntiClip`), `Escape` / `Exit Explore`, mobile touchscreen virtual movement joystick + `Gallop` + `Jump` buttons, and clean mutual exclusivity with `Guided Realm Tour`.
+- Added 6-zone Z-band spatial & view-direction visibility culling (`Z_BANDS`, `BandGroup`) in [`src/three/forest/ForestAssets.tsx`](../src/three/forest/ForestAssets.tsx) and low-preset PMREM skip in [`src/three/forest/ForestAtmosphere.tsx`](../src/three/forest/ForestAtmosphere.tsx).
 
 ---
 
 ## 5. Visual Verification Previews
-Rendered via headless Chrome + WebGL SwiftShader (`node scripts/capture_forest_previews.mjs`):
+Rendered via headless Chrome + WebGL SwiftShader (`node scripts/capture_forest_previews.mjs` & `npm run test:explore`):
 - [Area 1 — Forest Entrance](previews/area_1_forest_entrance.png)
 - [Area 2 — Ancient Forest](previews/area_2_ancient_forest.png)
 - [Area 3 — Waterfall Sanctuary](previews/area_3_waterfall_sanctuary.png)
 - [Area 4 — Flower Valley](previews/area_4_flower_valley.png)
 - [Area 5 — Legendary Trail](previews/area_5_legendary_trail.png)
 - [Horse Waterfall Ford Detail (Trot)](previews/horse_water_trot_detail.png)
+- [Explore Mode — Desktop Action (Jump / Gallop)](previews/explore_desktop.png)
+- [Explore Mode — Mobile Touchscreen Joystick & Action Controls](previews/explore_mobile.png)
 
 ---
 
 ## 6. Test & Build Results
-All checks ran after final code and asset edits:
+All checks ran after final code, asset, and documentation edits:
 - `npm run typecheck` (`tsc --noEmit`): **Passed (0 errors)**
-- `npm run build` (`vite build`): **Passed (`✓ built in 10.32s`)**
+- `npm run build` (`vite build`): **Passed (0 errors)**
 - `npm run test:api`: **Passed (`5 / 5` tests passed)**
 - `npm run test:e2e`: **Passed (`ALL PLAYWRIGHT E2E VERIFICATIONS PASSED (Desktop + Mobile, 16 routes, 3D Rigged Horse, AI, Contact, Admin).`)**
-- `node scripts/capture_forest_previews.mjs`: **Passed (`100` GLB HTTP responses with `0` failures, `[]` console errors, `[]` shader warnings)**
+- `npm run test:explore`: **Passed (`ALL EXPLORE MODE E2E VERIFICATIONS PASSED (WASD, Sprint/Gallop, Jump/Land, Turn, Brake, Camera Drag/Zoom, Collision, Mutual Exclusion, Mobile Touch Joystick/Sprint/Jump).`)**
+- `node scripts/capture_forest_previews.mjs`: **Passed (`104` GLB HTTP responses with `0` failures, `[]` console errors, `[]` shader warnings)**
 
 ---
 
@@ -95,3 +99,4 @@ All checks ran after final code and asset edits:
 - **UE5 `.uasset` Binary Assets (Namaqualand & Smuggler's Cove):** Neither `UnrealEditor.exe` nor Oodle texture decompression libraries are installed locally, so UE5-only flower meshes (`SM_flower_*_LP`) and water material graphs (`M_ocean_water`) remain un-extracted inside the preserved `.zip` archives. Waterfall cascading and stream shaders in Area 3 (`WaterSystem.tsx`) and alpine wildflower clusters in Area 4 (`FlowerMeadowLayer`) are bespoke Three.js shaders/geometry designed to harmonize with the extracted Poly Haven textures and foliage.
 - **EXR DWAA Normal/Roughness Maps:** Three `verdant_trail.blend` rocks/trunks (`coastal_cliff_02`, `coastal_cliff_04`, `island_tree_01` bark, `tree_small_02` bark) stored `nor_gl`/`rough` in DWAA-compressed `.exr` files; tangent-space normals and roughness maps were derived via luminance Sobel filtering in `export_forest_assets.py`.
 - **Artist-Rigged Hero Horse Replacement Slot:** The 3D white horse currently loads the bundled 20-bone skinned preview GLB (`/models/nylarion-horse-preview.glb`); dropping an artist-sculpted white-and-gold armored GLB at `/models/nylarion-horse.glb` activates automatically via `/api/horse-asset`.
+

@@ -3,7 +3,16 @@ import { getTrailCenterX, getTrailTangentYaw, sampleTerrainY } from '../forest/f
 
 export { sampleTerrainY };
 
-export type HorseGait = 'Idle' | 'Walk' | 'Trot' | 'Gallop' | 'TurnLeft' | 'TurnRight' | 'Stop';
+export type HorseGait =
+  | 'Idle'
+  | 'Walk'
+  | 'Trot'
+  | 'Gallop'
+  | 'TurnLeft'
+  | 'TurnRight'
+  | 'Stop'
+  | 'Jump'
+  | 'Land';
 
 export interface ChapterConfig {
   id: ChapterId;

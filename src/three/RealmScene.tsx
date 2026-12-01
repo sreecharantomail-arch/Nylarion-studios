@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { useNavigate } from 'react-router-dom';
 import {
   Compass,
+  Gamepad2,
   Play,
   RotateCcw,
   ShieldAlert,
@@ -20,17 +21,34 @@ import {
   type HorseGait,
   type RealmMarker,
 } from './chapters/chapterConfigs';
-import { generateForestLayout } from './forest/forestTerrain';
+import {
+  clampCameraAntiClip,
+  generateForestLayout,
+  getAreaInfoAtZ,
+  type ObstacleCircle,
+} from './forest/forestTerrain';
+import { ExploreControlsOverlay } from './forest/ExploreControlsOverlay';
 import { RealmEnvironment } from './RealmEnvironment';
 import {
   RiggedWhiteHorse,
+  type ExploreControlInput,
   type HorseAssetReport,
   type HorseLiveTransform,
 } from './RiggedWhiteHorse';
 
+interface ExploreCameraState {
+  yawOffset: number;
+  pitch: number;
+  distance: number;
+  lastDragMs: number;
+}
+
 interface CameraRigProps {
   chapter: ChapterId;
   freeExplore: boolean;
+  exploreMode: boolean;
+  obstacles: ObstacleCircle[];
+  exploreCamRef: React.MutableRefObject<ExploreCameraState>;
   focusPoint: [number, number, number] | null;
   horseLiveRef: React.MutableRefObject<HorseLiveTransform>;
   paused: boolean;
@@ -39,6 +57,9 @@ interface CameraRigProps {
 const CameraRig: React.FC<CameraRigProps> = ({
   chapter,
   freeExplore,
+  exploreMode,
+  obstacles,
+  exploreCamRef,
   focusPoint,
   horseLiveRef,
   paused,
@@ -47,6 +68,8 @@ const CameraRig: React.FC<CameraRigProps> = ({
   const cfg = CHAPTERS[chapter];
   const targetPos = useRef(new THREE.Vector3());
   const targetLook = useRef(new THREE.Vector3());
+  const desiredFogColor = useRef(new THREE.Color(cfg.fogColor));
+  const desiredSkyColor = useRef(new THREE.Color(cfg.skyTop));
   const currentLook = useRef(
     new THREE.Vector3(
       cfg.horsePos[0] + cfg.lookOffset[0],
@@ -56,14 +79,69 @@ const CameraRig: React.FC<CameraRigProps> = ({
   );
 
   useEffect(() => {
-    scene.fog = new THREE.FogExp2(cfg.fogColor, Math.max(0.0085, 0.72 / cfg.fogFar));
-    scene.background = new THREE.Color(cfg.skyTop);
-  }, [cfg, scene]);
+    if (!exploreMode) {
+      scene.fog = new THREE.FogExp2(cfg.fogColor, Math.max(0.0085, 0.72 / cfg.fogFar));
+      scene.background = new THREE.Color(cfg.skyTop);
+    }
+  }, [cfg, scene, exploreMode]);
 
   useFrame((_, rawDelta) => {
-    if (paused || freeExplore) return;
-    const dt = Math.min(rawDelta, 0.05);
-    const horsePos = horseLiveRef.current.position;
+    if (paused || (freeExplore && !exploreMode)) return;
+    const dt = exploreMode ? Math.min(rawDelta, 0.16) : Math.min(rawDelta, 0.05);
+    const horseLive = horseLiveRef.current;
+    const horsePos = horseLive.position;
+
+    if (exploreMode) {
+      const camState = exploreCamRef.current;
+      // Gently realign chase camera behind riding direction after mouse/touch orbit inactivity
+      if (Date.now() - camState.lastDragMs > 3200 && horseLive.speed > 0.75) {
+        let diff = -camState.yawOffset % (Math.PI * 2);
+        if (diff > Math.PI) diff -= Math.PI * 2;
+        if (diff < -Math.PI) diff += Math.PI * 2;
+        camState.yawOffset += diff * Math.min(1, dt * 1.6);
+      }
+
+      const area = getAreaInfoAtZ(horsePos.z);
+      const areaCfg = CHAPTERS[area.chapterId];
+      desiredFogColor.current.set(areaCfg.fogColor);
+      desiredSkyColor.current.set(areaCfg.skyTop);
+      if (scene.fog instanceof THREE.FogExp2) {
+        scene.fog.color.lerp(desiredFogColor.current, Math.min(1, dt * 2.5));
+      }
+      if (scene.background instanceof THREE.Color) {
+        scene.background.lerp(desiredSkyColor.current, Math.min(1, dt * 2.5));
+      }
+
+      const lookTargetY = horsePos.y + 1.38;
+      const aheadX = Math.sin(horseLive.yaw) * 0.85;
+      const aheadZ = Math.cos(horseLive.yaw) * 0.85;
+      targetLook.current.set(horsePos.x + aheadX, lookTargetY, horsePos.z + aheadZ);
+
+      const orbitAngle = horseLive.yaw + Math.PI + camState.yawOffset;
+      const horiz = Math.cos(camState.pitch) * camState.distance;
+      const vert = Math.sin(camState.pitch) * camState.distance;
+      const rawCamX = horsePos.x + Math.sin(orbitAngle) * horiz;
+      const rawCamY = horsePos.y + 1.45 + vert;
+      const rawCamZ = horsePos.z + Math.cos(orbitAngle) * horiz;
+
+      const [safeX, safeY, safeZ] = clampCameraAntiClip(
+        targetLook.current.x,
+        targetLook.current.y,
+        targetLook.current.z,
+        rawCamX,
+        rawCamY,
+        rawCamZ,
+        obstacles
+      );
+      targetPos.current.set(safeX, safeY, safeZ);
+
+      const camSmooth = 1 - Math.exp(-9.0 * dt);
+      const lookSmooth = 1 - Math.exp(-12.0 * dt);
+      camera.position.lerp(targetPos.current, camSmooth);
+      currentLook.current.lerp(targetLook.current, lookSmooth);
+      camera.lookAt(currentLook.current);
+      return;
+    }
 
     if (focusPoint) {
       targetPos.current.set(focusPoint[0] + 4.4, focusPoint[1] + 2.3, focusPoint[2] + 5.8);
@@ -92,7 +170,7 @@ const CameraRig: React.FC<CameraRigProps> = ({
   });
 
   const live = horseLiveRef.current.position;
-  return freeExplore ? (
+  return freeExplore && !exploreMode ? (
     <OrbitControls
       enableDamping
       dampingFactor={0.07}
@@ -131,6 +209,7 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
   const [introDismissed, setIntroDismissed] = useState(false);
   const [guidedTour, setGuidedTour] = useState(false);
   const [freeExplore, setFreeExplore] = useState(false);
+  const [exploreMode, setExploreMode] = useState(false);
   const [manualGait, setManualGait] = useState<HorseGait | null>(null);
   const [selectedMarker, setSelectedMarker] = useState<RealmMarker | null>(null);
   const [assetReport, setAssetReport] = useState<HorseAssetReport>({
@@ -143,6 +222,19 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
   const [tabHidden, setTabHidden] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const exploreInputRef = useRef<ExploreControlInput>({
+    forward: 0,
+    turn: 0,
+    sprint: false,
+    jumpQueued: false,
+  });
+  const exploreCamRef = useRef<ExploreCameraState>({
+    yawOffset: 0,
+    pitch: 0.24,
+    distance: 6.4,
+    lastDragMs: 0,
+  });
+  const dragPointerRef = useRef<{ id: number; x: number; y: number } | null>(null);
 
   useEffect(() => {
     const onVis = () => setTabHidden(document.hidden);
@@ -163,15 +255,15 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
     return () => obs.disconnect();
   }, []);
 
-  // Guided Tour automatic progression through Chapters 1 -> 5
+  // Guided Tour automatic progression through Chapters 1 -> 5 (never overlaps Explore Mode)
   useEffect(() => {
-    if (!guidedTour) return;
+    if (!guidedTour || exploreMode) return;
     const timer = setInterval(() => {
       setActiveChapter(((activeChapter % 5) + 1) as ChapterId);
       playChime(1.1);
     }, 6500);
     return () => clearInterval(timer);
-  }, [guidedTour, activeChapter, setActiveChapter, playChime]);
+  }, [guidedTour, exploreMode, activeChapter, setActiveChapter, playChime]);
 
   const chapterConfig = CHAPTERS[activeChapter];
   const forestLayout = useMemo(() => generateForestLayout(quality), [quality]);
@@ -182,7 +274,83 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
       CHAPTERS[1].horsePos[1]
     ),
     yaw: CHAPTERS[1].horseYaw,
+    speed: 0,
+    airOffset: 0,
+    activeGait: 'Idle',
+    jumpableNearby: false,
   });
+
+  // Keyboard listener for WASD / Arrows / Shift / Space / Escape in Explore Mode
+  useEffect(() => {
+    const resetInput = () => {
+      exploreInputRef.current.forward = 0;
+      exploreInputRef.current.turn = 0;
+      exploreInputRef.current.sprint = false;
+      exploreInputRef.current.jumpQueued = false;
+    };
+
+    if (!exploreMode || guideOpen) {
+      resetInput();
+      return;
+    }
+
+    const keys = new Set<string>();
+    const syncKeys = () => {
+      const fwd = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+      const trn = (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0);
+      exploreInputRef.current.forward = fwd;
+      exploreInputRef.current.turn = trn;
+      exploreInputRef.current.sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
+    };
+
+    const isEditable = (el: EventTarget | null) =>
+      el instanceof HTMLInputElement ||
+      el instanceof HTMLTextAreaElement ||
+      el instanceof HTMLSelectElement ||
+      (el instanceof HTMLElement && el.isContentEditable);
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isEditable(e.target)) return;
+      if (e.code === 'Escape') {
+        setExploreMode(false);
+        return;
+      }
+      if (
+        e.code === 'Space' ||
+        e.code === 'ArrowUp' ||
+        e.code === 'ArrowDown' ||
+        e.code === 'ArrowLeft' ||
+        e.code === 'ArrowRight'
+      ) {
+        e.preventDefault();
+      }
+      if (e.code === 'Space' && !e.repeat) {
+        exploreInputRef.current.jumpQueued = true;
+      }
+      keys.add(e.code);
+      syncKeys();
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      keys.delete(e.code);
+      syncKeys();
+    };
+
+    const onBlur = () => {
+      keys.clear();
+      resetInput();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+      resetInput();
+    };
+  }, [exploreMode, guideOpen]);
 
   const activeGait = manualGait || chapterConfig.defaultGait;
   const targetHorsePos: [number, number] = selectedMarker
@@ -191,7 +359,26 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
 
   const paused = !inViewport || tabHidden || reducedMotion || guideOpen;
 
+  const handleEnterExploreMode = () => {
+    setIntroDismissed(true);
+    setGuidedTour(false);
+    setFreeExplore(false);
+    setSelectedMarker(null);
+    setManualGait(null);
+    exploreCamRef.current = { yawOffset: 0, pitch: 0.24, distance: 6.4, lastDragMs: 0 };
+    setExploreMode(true);
+    playChime(1.24);
+  };
+
+  const handleExitExploreMode = () => {
+    setExploreMode(false);
+    const area = getAreaInfoAtZ(horseLiveRef.current.position.z);
+    setActiveChapter(area.chapterId);
+    playChime(0.95);
+  };
+
   const handleSelectChapter = (id: ChapterId) => {
+    setExploreMode(false);
     setSelectedMarker(null);
     setManualGait(null);
     setActiveChapter(id);
@@ -211,7 +398,35 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
     <section
       ref={containerRef}
       aria-label="Nylarion 3D Fantasy Realm"
-      className={`relative w-full ${heightClass} overflow-hidden border-b border-cyan-electric/20 bg-obsidian`}
+      onPointerDown={(e) => {
+        if (!exploreMode || !(e.target instanceof HTMLCanvasElement)) return;
+        dragPointerRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      }}
+      onPointerMove={(e) => {
+        if (!exploreMode || !dragPointerRef.current || dragPointerRef.current.id !== e.pointerId) return;
+        const dx = e.clientX - dragPointerRef.current.x;
+        const dy = e.clientY - dragPointerRef.current.y;
+        dragPointerRef.current.x = e.clientX;
+        dragPointerRef.current.y = e.clientY;
+        const cam = exploreCamRef.current;
+        cam.yawOffset -= dx * 0.0055;
+        cam.pitch = THREE.MathUtils.clamp(cam.pitch + dy * 0.0045, 0.04, 0.68);
+        cam.lastDragMs = Date.now();
+      }}
+      onPointerUp={(e) => {
+        if (dragPointerRef.current?.id === e.pointerId) {
+          dragPointerRef.current = null;
+        }
+      }}
+      onPointerCancel={() => {
+        dragPointerRef.current = null;
+      }}
+      onWheel={(e) => {
+        if (!exploreMode || !(e.target instanceof HTMLCanvasElement)) return;
+        const cam = exploreCamRef.current;
+        cam.distance = THREE.MathUtils.clamp(cam.distance + e.deltaY * 0.005, 4.0, 12.5);
+      }}
+      className={`relative w-full ${heightClass} overflow-hidden border-b border-cyan-electric/20 bg-obsidian ${exploreMode ? 'cursor-grab active:cursor-grabbing' : ''}`}
     >
       {/* 3D Canvas OR Reduced-Motion / Non-WebGL Concept Showcase */}
       {webglReady && !reducedMotion ? (
@@ -241,10 +456,12 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
           <directionalLight position={[-22, 14, -30]} intensity={1.15} color="#347cff" />
 
           <RiggedWhiteHorse
+            mode={exploreMode ? 'explore' : 'guided'}
             targetPosition={targetHorsePos}
             targetYaw={chapterConfig.horseYaw}
             gait={activeGait}
             obstacles={forestLayout.obstacles}
+            exploreInputRef={exploreInputRef}
             liveTransformRef={horseLiveRef}
             paused={paused}
             onHoofStep={(intensity) => playHoofStep(intensity)}
@@ -254,6 +471,9 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
           <CameraRig
             chapter={activeChapter}
             freeExplore={freeExplore}
+            exploreMode={exploreMode}
+            obstacles={forestLayout.obstacles}
+            exploreCamRef={exploreCamRef}
             focusPoint={selectedMarker ? selectedMarker.position : null}
             horseLiveRef={horseLiveRef}
             paused={paused}
@@ -288,98 +508,133 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
       {/* Subtle atmospheric top/bottom vignette */}
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-obsidian/50 via-transparent to-obsidian/90" />
 
+      {/* Player Riding Explore Controls & Touch Virtual Joystick / Sprint / Jump */}
+      <ExploreControlsOverlay
+        active={exploreMode}
+        liveTransformRef={horseLiveRef}
+        exploreInputRef={exploreInputRef}
+        onExit={handleExitExploreMode}
+      />
+
       {/* Top Overlay: Chapter Info & Asset Integrity Indicator */}
       <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 pt-6 flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4 pointer-events-none">
-        <div className="pointer-events-auto max-w-xl ny-panel rounded-2xl p-5 backdrop-blur-md">
-          <div className="flex flex-wrap items-center gap-2 mb-2">
-            <span className="px-2.5 py-0.5 rounded-full bg-gold/15 border border-gold/40 font-sub text-[11px] font-bold tracking-[0.22em] uppercase text-gold">
-              Chapter {chapterConfig.roman} / V
-            </span>
-            <span className="font-sub text-xs tracking-[0.18em] uppercase text-cyan-mist">
-              {chapterConfig.subtitle}
-            </span>
-          </div>
-          <h1 className="font-display text-2xl sm:text-4xl font-bold ny-heading-gradient tracking-wide">
-            {activeChapter === 1 && !introDismissed ? 'Nylarion Studios' : chapterConfig.name}
-          </h1>
-          <p className="mt-2 text-sm text-slate-300 leading-relaxed">
-            {activeChapter === 1 && !introDismissed
-              ? 'Play Beyond Reality. Enter an independent fantasy game-development realm crafted around imagination, engineering precision, and living worlds.'
-              : chapterConfig.description}
-          </p>
+        {!exploreMode ? (
+          <div className="pointer-events-auto max-w-xl ny-panel rounded-2xl p-5 backdrop-blur-md">
+            <div className="flex flex-wrap items-center gap-2 mb-2">
+              <span className="px-2.5 py-0.5 rounded-full bg-gold/15 border border-gold/40 font-sub text-[11px] font-bold tracking-[0.22em] uppercase text-gold">
+                Chapter {chapterConfig.roman} / V
+              </span>
+              <span className="font-sub text-xs tracking-[0.18em] uppercase text-cyan-mist">
+                {chapterConfig.subtitle}
+              </span>
+            </div>
+            <h1 className="font-display text-2xl sm:text-4xl font-bold ny-heading-gradient tracking-wide">
+              {activeChapter === 1 && !introDismissed ? 'Nylarion Studios' : chapterConfig.name}
+            </h1>
+            <p className="mt-2 text-sm text-slate-300 leading-relaxed">
+              {activeChapter === 1 && !introDismissed
+                ? 'Play Beyond Reality. Enter an independent fantasy game-development realm crafted around imagination, engineering precision, and living worlds.'
+                : chapterConfig.description}
+            </p>
 
-          <div className="mt-4 flex flex-wrap gap-2">
-            {!introDismissed && activeChapter === 1 ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIntroDismissed(true);
-                    setGuidedTour(true);
-                    handleSelectChapter(2);
-                  }}
-                  className="px-4 py-2 rounded-lg bg-gradient-to-r from-gold to-amber-500 text-obsidian font-sub font-bold tracking-[0.14em] uppercase text-xs flex items-center gap-1.5 shadow-gold hover:brightness-110 transition"
-                >
-                  <Play className="w-3.5 h-3.5" />
-                  Enter Studio
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSkipIntro}
-                  className="px-4 py-2 rounded-lg border border-cyan-electric/40 bg-midnight/80 text-cyan-mist font-sub font-semibold tracking-[0.14em] uppercase text-xs flex items-center gap-1.5 hover:bg-cyan-electric/10 transition"
-                >
-                  <SkipForward className="w-3.5 h-3.5" />
-                  Skip Intro
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setGuidedTour((t) => !t);
-                    if (!guidedTour) setFreeExplore(false);
-                  }}
-                  className={`px-3.5 py-2 rounded-lg font-sub font-bold tracking-[0.14em] uppercase text-xs flex items-center gap-1.5 border transition ${
-                    guidedTour
-                      ? 'bg-gold text-obsidian border-gold-bright'
-                      : 'bg-midnight/80 text-gold border-gold/40 hover:bg-gold/10'
-                  }`}
-                >
-                  <Play className="w-3.5 h-3.5" />
-                  {guidedTour ? 'Pause Tour' : 'Guided Realm Tour'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFreeExplore((f) => !f);
-                    if (!freeExplore) setGuidedTour(false);
-                  }}
-                  className={`px-3.5 py-2 rounded-lg font-sub font-bold tracking-[0.14em] uppercase text-xs flex items-center gap-1.5 border transition ${
-                    freeExplore
-                      ? 'bg-cyan-electric text-obsidian border-cyan-mist'
-                      : 'bg-midnight/80 text-cyan-mist border-cyan-electric/40 hover:bg-cyan-electric/10'
-                  }`}
-                >
-                  <Compass className="w-3.5 h-3.5" />
-                  {freeExplore ? 'Lock Cinematic Cam' : 'Free Explore'}
-                </button>
-                {onEnterStudio && (
+            <div className="mt-4 flex flex-wrap gap-2">
+              {!introDismissed && activeChapter === 1 ? (
+                <>
                   <button
                     type="button"
-                    onClick={onEnterStudio}
-                    className="px-3.5 py-2 rounded-lg border border-slate-700 bg-midnight/80 text-slate-200 font-sub font-semibold tracking-[0.14em] uppercase text-xs hover:border-white/40 transition"
+                    onClick={() => {
+                      setIntroDismissed(true);
+                      setExploreMode(false);
+                      setGuidedTour(true);
+                      handleSelectChapter(2);
+                    }}
+                    className="px-4 py-2 rounded-lg bg-gradient-to-r from-gold to-amber-500 text-obsidian font-sub font-bold tracking-[0.14em] uppercase text-xs flex items-center gap-1.5 shadow-gold hover:brightness-110 transition"
                   >
-                    Standard Sections
+                    <Play className="w-3.5 h-3.5" />
+                    Enter Studio
                   </button>
-                )}
-              </>
-            )}
+                  <button
+                    type="button"
+                    onClick={handleEnterExploreMode}
+                    className="px-4 py-2 rounded-lg border border-gold/60 bg-gold/15 text-gold font-sub font-bold tracking-[0.14em] uppercase text-xs flex items-center gap-1.5 hover:bg-gold hover:text-obsidian transition"
+                  >
+                    <Gamepad2 className="w-3.5 h-3.5" />
+                    Explore Mode
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSkipIntro}
+                    className="px-4 py-2 rounded-lg border border-cyan-electric/40 bg-midnight/80 text-cyan-mist font-sub font-semibold tracking-[0.14em] uppercase text-xs flex items-center gap-1.5 hover:bg-cyan-electric/10 transition"
+                  >
+                    <SkipForward className="w-3.5 h-3.5" />
+                    Skip Intro
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleEnterExploreMode}
+                    className="px-3.5 py-2 rounded-lg font-sub font-bold tracking-[0.14em] uppercase text-xs flex items-center gap-1.5 border bg-gold/15 text-gold border-gold/60 hover:bg-gold hover:text-obsidian transition"
+                  >
+                    <Gamepad2 className="w-3.5 h-3.5" />
+                    Explore Mode
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExploreMode(false);
+                      setGuidedTour((t) => !t);
+                      if (!guidedTour) setFreeExplore(false);
+                    }}
+                    className={`px-3.5 py-2 rounded-lg font-sub font-bold tracking-[0.14em] uppercase text-xs flex items-center gap-1.5 border transition ${
+                      guidedTour
+                        ? 'bg-gold text-obsidian border-gold-bright'
+                        : 'bg-midnight/80 text-gold border-gold/40 hover:bg-gold/10'
+                    }`}
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    {guidedTour ? 'Pause Tour' : 'Guided Realm Tour'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExploreMode(false);
+                      setFreeExplore((f) => !f);
+                      if (!freeExplore) setGuidedTour(false);
+                    }}
+                    className={`px-3.5 py-2 rounded-lg font-sub font-bold tracking-[0.14em] uppercase text-xs flex items-center gap-1.5 border transition ${
+                      freeExplore
+                        ? 'bg-cyan-electric text-obsidian border-cyan-mist'
+                        : 'bg-midnight/80 text-cyan-mist border-cyan-electric/40 hover:bg-cyan-electric/10'
+                    }`}
+                  >
+                    <Compass className="w-3.5 h-3.5" />
+                    {freeExplore ? 'Lock Cinematic Cam' : 'Free Explore'}
+                  </button>
+                  {onEnterStudio && (
+                    <button
+                      type="button"
+                      onClick={onEnterStudio}
+                      className="px-3.5 py-2 rounded-lg border border-slate-700 bg-midnight/80 text-slate-200 font-sub font-semibold tracking-[0.14em] uppercase text-xs hover:border-white/40 transition"
+                    >
+                      Standard Sections
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="hidden" aria-hidden="true" />
+        )}
 
         {/* Right HUD: Skeletal Gait Animation State Switcher + Transparent Asset Status */}
-        <div className="pointer-events-auto ny-panel rounded-2xl p-4 w-full lg:w-80 backdrop-blur-md space-y-3">
+        <div
+          className={`pointer-events-auto ny-panel rounded-2xl p-4 w-full lg:w-80 backdrop-blur-md space-y-3 lg:ml-auto ${
+            exploreMode ? 'hidden' : ''
+          }`}
+        >
           <div className="flex items-center justify-between">
             <span className="font-sub text-[11px] font-bold tracking-[0.22em] uppercase text-gold flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5" />

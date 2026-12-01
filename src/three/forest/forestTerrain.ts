@@ -1,4 +1,4 @@
-import type { GraphicsQuality } from '../../types/studio';
+import type { ChapterId, GraphicsQuality } from '../../types/studio';
 
 export type ForestAssetId =
   | 'pine_hero_01'
@@ -37,11 +37,20 @@ export interface AssetPlacement {
   rotZ?: number;
 }
 
+export type ObstacleKind = 'tree' | 'rock' | 'log' | 'cliff' | 'ruin' | 'pillar';
+
 export interface ObstacleCircle {
   x: number;
   z: number;
   radius: number;
+  /** Airborne height (meters above local groundY) required to vault over this obstacle cleanly. */
+  clearanceY?: number;
+  /** Approximate vertical height of obstacle used for camera ray anti-clipping. */
+  height?: number;
+  kind?: ObstacleKind;
 }
+
+export const WORLD_BOUNDS = { minX: -40, maxX: 40, minZ: -93, maxZ: 38 };
 
 export const WATER_POOL_CENTER = { x: -9.5, z: -26.5 };
 export const WATER_SURFACE_Y = -0.58;
@@ -268,14 +277,26 @@ export function generateForestLayout(quality: GraphicsQuality): ForestLayout {
     scale: number,
     rotY: number,
     sinkBias = 0.08,
-    collisionRadius = 0
+    collisionRadius = 0,
+    clearanceY?: number,
+    height = 6.0,
+    kind: ObstacleKind = 'tree'
   ) => {
     const y = sampleTerrainY(x, z) - sinkBias;
     placements[id].push({ x, y, z, scale, rotY });
     if (collisionRadius > 0) {
-      obstacles.push({ x, z, radius: collisionRadius });
+      obstacles.push({ x, z, radius: collisionRadius, clearanceY, height, kind });
     }
   };
+
+  // Solid architectural & waterfall cliff blockers so player horse & camera respect geometry cleanly
+  obstacles.push(
+    { x: -4.5, z: -68, radius: 1.15, height: 9.5, kind: 'pillar' },
+    { x: 4.5, z: -68, radius: 1.15, height: 9.5, kind: 'pillar' },
+    { x: -16.4, z: -26.5, radius: 4.8, height: 9.5, kind: 'cliff' },
+    { x: -18.2, z: -18.5, radius: 4.6, height: 9.0, kind: 'cliff' },
+    { x: -16.5, z: -34.2, radius: 4.2, height: 6.5, kind: 'cliff' }
+  );
 
   // 1. WATERFALL SANCTUARY CLIFF MASSIF (deeply embedded base, zero air gap!)
   placements.cliff_gorge.push(
@@ -288,10 +309,10 @@ export function generateForestLayout(quality: GraphicsQuality): ForestLayout {
   );
 
   // 2. ANCIENT FOREST RUINS (mossy castle remnants tucked gently into tree-lined flanks)
-  pushGroundAsset('ancient_ruins_02', -16.5, -4.5, 0.9, 0.42, 0.75, 3.0);
-  pushGroundAsset('ancient_ruins_02', 17.5, -13.5, 0.92, -0.82, 0.75, 3.0);
-  pushGroundAsset('ancient_ruins_02', -15.5, -73.5, 0.88, 0.62, 0.75, 3.0);
-  pushGroundAsset('ancient_ruins_01', 18.5, -82.0, 0.78, -2.1, 0.8, 3.4);
+  pushGroundAsset('ancient_ruins_02', -16.5, -4.5, 0.9, 0.42, 0.75, 3.0, undefined, 5.0, 'ruin');
+  pushGroundAsset('ancient_ruins_02', 17.5, -13.5, 0.92, -0.82, 0.75, 3.0, undefined, 5.0, 'ruin');
+  pushGroundAsset('ancient_ruins_02', -15.5, -73.5, 0.88, 0.62, 0.75, 3.0, undefined, 5.0, 'ruin');
+  pushGroundAsset('ancient_ruins_01', 18.5, -82.0, 0.78, -2.1, 0.8, 3.4, undefined, 6.0, 'ruin');
 
   // 3. FLOWER VALLEY JACARANDA BLOOMING TREES (Area 4 meadow rim: visible purple blossom crowns!)
   const jacarandaSpots: Array<[number, number, number]> = [
@@ -376,7 +397,19 @@ export function generateForestLayout(quality: GraphicsQuality): ForestLayout {
     [6.6, 22.8, 'boulder_granite', 1.05],
   ];
   for (const [x, z, id, s] of riverBoulderSpots) {
-    pushGroundAsset(id, x, z, s, rng() * Math.PI * 2, 0.22, 0.95 * s);
+    const isSmallRock = id !== 'boulder_granite';
+    pushGroundAsset(
+      id,
+      x,
+      z,
+      s,
+      rng() * Math.PI * 2,
+      0.22,
+      0.95 * s,
+      isSmallRock ? 0.78 : undefined,
+      isSmallRock ? 1.1 : 2.1,
+      'rock'
+    );
   }
 
   const propRocks = Math.round(48 * qScale);
@@ -390,8 +423,24 @@ export function generateForestLayout(quality: GraphicsQuality): ForestLayout {
     const id: ForestAssetId =
       rRoll < 0.45 ? 'moss_rock_01' : rRoll < 0.72 ? 'moss_rock_02' : 'boulder_granite';
     const s = 0.72 + rng() * 0.85;
-    pushGroundAsset(id, x, z, s, rng() * Math.PI * 2, 0.16, 0.72 * s);
+    const jumpable = id !== 'boulder_granite' || s < 0.95;
+    pushGroundAsset(
+      id,
+      x,
+      z,
+      s,
+      rng() * Math.PI * 2,
+      0.16,
+      0.72 * s,
+      jumpable ? 0.75 : undefined,
+      1.3 * s,
+      'rock'
+    );
   }
+
+  // Curated trailside fallen logs & small obstacles ready for horse jumping
+  pushGroundAsset('dead_log_pine', getTrailCenterX(18) + 2.8, 18, 1.05, 0.4, 0.1, 0.85, 0.55, 0.6, 'log');
+  pushGroundAsset('dead_log_pine', getTrailCenterX(-45) - 2.9, -45, 1.05, 1.1, 0.1, 0.85, 0.55, 0.6, 'log');
 
   const logCount = Math.round(22 * qScale);
   for (let i = 0; i < logCount; i++) {
@@ -402,7 +451,7 @@ export function generateForestLayout(quality: GraphicsQuality): ForestLayout {
     if (sampleWaterCarve(x, z).inWater || tooCloseObstacle(x, z, 1.6)) continue;
     const r = rng();
     const id: ForestAssetId = r < 0.35 ? 'fallen_log' : r < 0.72 ? 'dead_log_pine' : 'tree_roots';
-    pushGroundAsset(id, x, z, 0.9 + rng() * 0.45, rng() * Math.PI * 2, 0.14, 1.0);
+    pushGroundAsset(id, x, z, 0.9 + rng() * 0.45, rng() * Math.PI * 2, 0.14, 1.0, 0.68, 0.9, 'log');
   }
 
   // 8. LUSH LAYERED GROUND VEGETATION concentrated visibly beside trail borders
@@ -511,5 +560,118 @@ export function steerForestHorseTarget(
   }
 
   return [targetX, targetZ];
+}
+
+export interface CollisionResolution {
+  x: number;
+  z: number;
+  collided: boolean;
+  jumpedOver: boolean;
+  jumpableNearby: boolean;
+}
+
+/** Resolve player horse XZ position against solid trees, cliffs, boulders & jumpable logs. */
+export function resolveHorseCollision(
+  rawX: number,
+  rawZ: number,
+  horseRadius: number,
+  airHeight: number,
+  obstacles: ObstacleCircle[]
+): CollisionResolution {
+  let x = clamp(rawX, WORLD_BOUNDS.minX, WORLD_BOUNDS.maxX);
+  let z = clamp(rawZ, WORLD_BOUNDS.minZ, WORLD_BOUNDS.maxZ);
+  let collided = x !== rawX || z !== rawZ;
+  let jumpedOver = false;
+  let jumpableNearby = false;
+
+  // Prevent walking up the vertical waterfall gorge cliff face on west cove
+  if (z > -34 && z < -18 && x < -11.4) {
+    x = -11.4;
+    collided = true;
+  }
+
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < obstacles.length; i++) {
+      const o = obstacles[i];
+      const dx = x - o.x;
+      const dz = z - o.z;
+      const d = Math.hypot(dx, dz);
+      const minD = o.radius + horseRadius;
+
+      if (o.clearanceY !== undefined && d < minD + 2.4) {
+        jumpableNearby = true;
+      }
+
+      if (d < minD) {
+        if (o.clearanceY !== undefined && airHeight >= o.clearanceY) {
+          jumpedOver = true;
+          continue;
+        }
+        collided = true;
+        if (d > 1e-4) {
+          const push = minD - d;
+          x += (dx / d) * push;
+          z += (dz / d) * push;
+        } else {
+          x += minD;
+        }
+      }
+    }
+  }
+
+  x = clamp(x, WORLD_BOUNDS.minX, WORLD_BOUNDS.maxX);
+  z = clamp(z, WORLD_BOUNDS.minZ, WORLD_BOUNDS.maxZ);
+  return { x, z, collided, jumpedOver, jumpableNearby };
+}
+
+/** Pull third-person camera inward cleanly whenever trees, cliffs, or ground obstruct the view ray. */
+export function clampCameraAntiClip(
+  targetX: number,
+  targetY: number,
+  targetZ: number,
+  desiredX: number,
+  desiredY: number,
+  desiredZ: number,
+  obstacles: ObstacleCircle[]
+): [number, number, number] {
+  const dx = desiredX - targetX;
+  const dy = desiredY - targetY;
+  const dz = desiredZ - targetZ;
+  let maxFrac = 1.0;
+
+  const steps = 8;
+  for (let s = 1; s <= steps; s++) {
+    const t = s / steps;
+    const px = targetX + dx * t;
+    const py = targetY + dy * t;
+    const pz = targetZ + dz * t;
+
+    const surfY = sampleTerrainY(px, pz) + 0.65;
+    if (py < surfY && s > 1) {
+      maxFrac = Math.min(maxFrac, Math.max(0.32, (s - 0.5) / steps));
+    }
+
+    for (let i = 0; i < obstacles.length; i++) {
+      const o = obstacles[i];
+      const obsTopY = sampleTerrainY(o.x, o.z) + (o.height ?? 6.0);
+      if (py < obsTopY && Math.hypot(px - o.x, pz - o.z) < o.radius + 0.45) {
+        maxFrac = Math.min(maxFrac, Math.max(0.35, (s - 0.8) / steps));
+      }
+    }
+  }
+
+  const outX = targetX + dx * maxFrac;
+  const outZ = targetZ + dz * maxFrac;
+  const outY = Math.max(targetY + dy * maxFrac, sampleTerrainY(outX, outZ) + 0.72);
+  return [outX, outY, outZ];
+}
+
+/** Resolve active forest zone label smoothly from player Z position. */
+export function getAreaInfoAtZ(z: number): { chapterId: ChapterId; name: string } {
+  if (z >= 14) return { chapterId: 1, name: 'Forest Entrance' };
+  if (z >= -12) return { chapterId: 2, name: 'Ancient Forest' };
+  if (z >= -37) return { chapterId: 3, name: 'Waterfall Sanctuary' };
+  if (z >= -61) return { chapterId: 4, name: 'Flower Valley' };
+  return { chapterId: 5, name: 'Legendary Trail' };
 }
 

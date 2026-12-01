@@ -5,6 +5,7 @@ import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { sampleTerrainY, type HorseGait } from './chapters/chapterConfigs';
 import {
   getTrailCenterX,
+  resolveHorseCollision,
   sampleTerrainSlope,
   steerForestHorseTarget,
   type ObstacleCircle,
@@ -17,16 +18,29 @@ export interface HorseAssetReport {
   clips: string[];
 }
 
+export interface ExploreControlInput {
+  forward: number;
+  turn: number;
+  sprint: boolean;
+  jumpQueued: boolean;
+}
+
 export interface HorseLiveTransform {
   position: THREE.Vector3;
   yaw: number;
+  speed: number;
+  airOffset: number;
+  activeGait: HorseGait;
+  jumpableNearby: boolean;
 }
 
 interface Props {
+  mode?: 'guided' | 'explore';
   targetPosition: [number, number];
   targetYaw: number;
   gait: HorseGait;
   obstacles?: ObstacleCircle[];
+  exploreInputRef?: React.MutableRefObject<ExploreControlInput>;
   liveTransformRef?: React.MutableRefObject<HorseLiveTransform>;
   paused?: boolean;
   onHoofStep?: (intensity: number) => void;
@@ -63,10 +77,12 @@ function normalizeAngleDiff(target: number, current: number): number {
 }
 
 export const RiggedWhiteHorse: React.FC<Props> = ({
+  mode = 'guided',
   targetPosition,
   targetYaw,
   gait,
   obstacles = [],
+  exploreInputRef,
   liveTransformRef,
   paused = false,
   onHoofStep,
@@ -84,6 +100,15 @@ export const RiggedWhiteHorse: React.FC<Props> = ({
   const currentYawRef = useRef(targetYaw);
   const currentPitchRef = useRef(0);
   const currentRollRef = useRef(0);
+
+  // Explore Mode kinetic physics state
+  const prevModeRef = useRef(mode);
+  const exploreSpeedRef = useRef(0);
+  const airOffsetRef = useRef(0);
+  const vyRef = useRef(0);
+  const landTimerRef = useRef(0);
+  const stopTimerRef = useRef(0);
+  const bankRollRef = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -158,18 +183,30 @@ export const RiggedWhiteHorse: React.FC<Props> = ({
     };
   }, []);
 
-  // Resolve requested gait (if user moves toward a new target, blend dynamically through Walk/Trot/Gallop/Turn)
-  const switchClip = (desired: HorseGait) => {
+  // Resolve requested gait with clean clip fallback & speed-matched playback cadence
+  const switchClip = (desired: HorseGait, timeScale = 1) => {
     const actions = actionsRef.current;
-    const nextAction = actions[desired] || actions['Idle'];
+    const fallback: HorseGait =
+      desired === 'Jump' && !actions['Jump']
+        ? 'Gallop'
+        : desired === 'Land' && !actions['Land']
+        ? 'Stop'
+        : desired;
+    const nextAction = actions[fallback] || actions['Idle'];
     const prevAction = actions[currentClipRef.current];
-    if (!nextAction || nextAction === prevAction) return;
+    if (!nextAction) return;
 
+    if (nextAction === prevAction) {
+      nextAction.setEffectiveTimeScale(timeScale);
+      return;
+    }
+
+    const isOneShot = fallback === 'Stop' || fallback === 'Jump' || fallback === 'Land';
     nextAction.reset();
     nextAction.enabled = true;
-    nextAction.setEffectiveTimeScale(1);
+    nextAction.setEffectiveTimeScale(timeScale);
     nextAction.setEffectiveWeight(1);
-    if (desired === 'Stop') {
+    if (isOneShot) {
       nextAction.setLoop(THREE.LoopOnce, 1);
       nextAction.clampWhenFinished = true;
     } else {
@@ -178,16 +215,17 @@ export const RiggedWhiteHorse: React.FC<Props> = ({
     nextAction.play();
 
     if (prevAction) {
-      prevAction.crossFadeTo(nextAction, 0.35, true);
+      const fadeSec = fallback === 'Jump' || fallback === 'Land' ? 0.14 : 0.28;
+      prevAction.crossFadeTo(nextAction, fadeSec, true);
     }
-    currentClipRef.current = desired;
+    currentClipRef.current = fallback;
   };
 
   useEffect(() => {
-    if (Object.keys(actionsRef.current).length > 0) {
+    if (mode === 'guided' && Object.keys(actionsRef.current).length > 0) {
       switchClip(gait);
     }
-  }, [gait]);
+  }, [gait, mode]);
 
   // Magical sapphire/gold aura lights attached gently near horse chest & crest
   const steedScale = useMemo(() => 1.05, []);
@@ -195,75 +233,223 @@ export const RiggedWhiteHorse: React.FC<Props> = ({
   useFrame((_, rawDelta) => {
     if (paused) return;
     const dt = Math.min(rawDelta, 0.05);
+    const frameDt = mode === 'explore' ? Math.min(rawDelta, 0.22) : dt;
     const group = groupRef.current;
     if (!group) return;
 
-    // Smooth trail-following locomotion toward chapter/waypoint target without obstacle clipping
     const cur = currentPosRef.current;
-    const rawGoalDist = Math.hypot(targetPosition[0] - cur.x, targetPosition[1] - cur.z);
+    let effectiveGait: HorseGait = gait;
+    let clipTimeScale = 1.0;
+    let jumpableNearby = false;
 
-    // When jumping across distant areas (>12m), reposition to a scenic 3.5m trail approach so horse arrives briskly
-    if (rawGoalDist > 12.0) {
-      const zSign = targetPosition[1] < cur.z ? 1 : -1;
-      const appZ = targetPosition[1] + zSign * 3.5;
-      const appX = getTrailCenterX(appZ);
-      cur.set(appX, sampleTerrainY(appX, appZ), appZ);
-      currentYawRef.current = Math.atan2(targetPosition[0] - appX, targetPosition[1] - appZ);
+    if (prevModeRef.current !== mode) {
+      prevModeRef.current = mode;
+      exploreSpeedRef.current = 0;
+      airOffsetRef.current = 0;
+      vyRef.current = 0;
+      landTimerRef.current = 0;
+      stopTimerRef.current = 0;
+      bankRollRef.current = 0;
     }
 
-    const [steerX, steerZ] = steerForestHorseTarget(
-      cur.x,
-      cur.z,
-      targetPosition[0],
-      targetPosition[1],
-      obstacles
-    );
-    const goalDist = Math.hypot(targetPosition[0] - cur.x, targetPosition[1] - cur.z);
-    const dx = steerX - cur.x;
-    const dz = steerZ - cur.z;
-    const dist = Math.hypot(dx, dz);
+    if (mode === 'explore') {
+      const input = exploreInputRef?.current ?? {
+        forward: 0,
+        turn: 0,
+        sprint: false,
+        jumpQueued: false,
+      };
+      const substeps = Math.max(1, Math.ceil(frameDt / 0.04));
+      const subDt = frameDt / substeps;
+      const turnInput = Math.abs(input.turn) > 0.08 ? input.turn : 0;
 
-    let effectiveGait: HorseGait = gait;
+      for (let step = 0; step < substeps; step++) {
+        if (landTimerRef.current > 0) landTimerRef.current = Math.max(0, landTimerRef.current - subDt);
+        if (stopTimerRef.current > 0) stopTimerRef.current = Math.max(0, stopTimerRef.current - subDt);
 
-    if (goalDist > 0.22 && dist > 0.05) {
-      const moveAngle = Math.atan2(dx, dz);
-      const yawDelta = normalizeAngleDiff(moveAngle, currentYawRef.current);
-      currentYawRef.current += yawDelta * Math.min(1, dt * 4.4);
+        // Forward/backward target velocity with smooth equine acceleration & braking
+        const prevSpeed = exploreSpeedRef.current;
+        let targetSpeed = 0;
+        if (input.forward > 0.08) {
+          if (input.sprint) {
+            targetSpeed = 12.6 * Math.min(1, input.forward);
+          } else if (input.forward > 0.62) {
+            targetSpeed = 6.8 * Math.min(1, input.forward);
+          } else {
+            targetSpeed = 3.6 * (input.forward / 0.62);
+          }
+        } else if (input.forward < -0.08) {
+          if (prevSpeed > 4.2) {
+            targetSpeed = 0;
+            if (stopTimerRef.current <= 0) stopTimerRef.current = 0.36;
+          } else {
+            targetSpeed = 2.4 * Math.max(-1, input.forward);
+          }
+        }
 
-      const speed = goalDist > 12 ? 9.6 : goalDist > 4 ? 5.2 : 2.6;
-      const step = Math.min(goalDist, speed * dt);
-      cur.x += (dx / dist) * step;
-      cur.z += (dz / dist) * step;
+        const accelRate = Math.abs(targetSpeed) > Math.abs(prevSpeed) ? 9.5 : input.forward < -0.08 ? 16.5 : 10.5;
+        exploreSpeedRef.current = THREE.MathUtils.lerp(
+          prevSpeed,
+          targetSpeed,
+          Math.min(1, subDt * accelRate)
+        );
+        if (Math.abs(exploreSpeedRef.current) < 0.05 && Math.abs(input.forward) < 0.08) {
+          exploreSpeedRef.current = 0;
+        }
 
-      if (Math.abs(yawDelta) > 0.55) {
-        effectiveGait = yawDelta > 0 ? 'TurnLeft' : 'TurnRight';
-      } else if (goalDist > 10) {
-        effectiveGait = 'Gallop';
-      } else if (goalDist > 3.5) {
-        effectiveGait = 'Trot';
-      } else {
+        // Natural turning (responsive pivot in place, smooth curving turn at trot/gallop)
+        const absSpdStep = Math.abs(exploreSpeedRef.current);
+        const turnRate = absSpdStep < 0.6 ? 2.05 : absSpdStep < 5 ? 1.85 : 1.5;
+        currentYawRef.current += turnInput * turnRate * subDt;
+
+        const targetBank = -turnInput * Math.min(1, absSpdStep / 11.0) * 0.14;
+        bankRollRef.current = THREE.MathUtils.lerp(bankRollRef.current, targetBank, Math.min(1, subDt * 8));
+
+        // Jump impulse & gravity arc
+        if (input.jumpQueued) {
+          input.jumpQueued = false;
+          if (airOffsetRef.current <= 0.03 && landTimerRef.current <= 0) {
+            vyRef.current = 6.5;
+            airOffsetRef.current = 0.05;
+            stopTimerRef.current = 0;
+            if (exploreSpeedRef.current >= -0.2 && exploreSpeedRef.current < 4.8) {
+              exploreSpeedRef.current = 5.0;
+            }
+            onHoofStep?.(0.75);
+          }
+        }
+
+        if (airOffsetRef.current > 0 || vyRef.current > 0) {
+          vyRef.current -= 17.5 * subDt;
+          airOffsetRef.current += vyRef.current * subDt;
+          if (airOffsetRef.current <= 0) {
+            airOffsetRef.current = 0;
+            vyRef.current = 0;
+            landTimerRef.current = 0.34;
+            onHoofStep?.(0.95);
+          }
+        }
+
+        // Advance world position with solid tree/boulder/cliff collision & jump-over clearance
+        const stepDist = exploreSpeedRef.current * subDt;
+        const candX = cur.x + Math.sin(currentYawRef.current) * stepDist;
+        const candZ = cur.z + Math.cos(currentYawRef.current) * stepDist;
+        const res = resolveHorseCollision(candX, candZ, 0.72, airOffsetRef.current, obstacles);
+        cur.x = res.x;
+        cur.z = res.z;
+        jumpableNearby = res.jumpableNearby;
+        if (res.collided) {
+          exploreSpeedRef.current *= 0.72;
+        }
+      }
+
+      // Ground elevation + airborne jump height
+      const groundY = sampleTerrainY(cur.x, cur.z);
+      const targetWorldY = groundY + airOffsetRef.current;
+      cur.y = airOffsetRef.current > 0 ? targetWorldY : THREE.MathUtils.lerp(cur.y, targetWorldY, Math.min(1, frameDt * 16));
+
+      const absSpd = Math.abs(exploreSpeedRef.current);
+
+      // Speed & airborne state-dependent gait selection
+      if (airOffsetRef.current > 0.08) {
+        effectiveGait = 'Jump';
+        clipTimeScale = 1.0;
+      } else if (landTimerRef.current > 0) {
+        effectiveGait = 'Land';
+        clipTimeScale = 1.0;
+      } else if (stopTimerRef.current > 0 && absSpd > 0.8) {
+        effectiveGait = 'Stop';
+        clipTimeScale = 1.0;
+      } else if (absSpd < 0.35) {
+        if (turnInput > 0.2) effectiveGait = 'TurnLeft';
+        else if (turnInput < -0.2) effectiveGait = 'TurnRight';
+        else effectiveGait = 'Idle';
+        clipTimeScale = 1.0;
+      } else if (absSpd < 4.35) {
         effectiveGait = 'Walk';
+        clipTimeScale = THREE.MathUtils.clamp(absSpd / 2.9, 0.8, 1.35);
+      } else if (absSpd < 8.9) {
+        effectiveGait = 'Trot';
+        clipTimeScale = THREE.MathUtils.clamp(absSpd / 5.6, 0.85, 1.3);
+      } else {
+        effectiveGait = 'Gallop';
+        clipTimeScale = THREE.MathUtils.clamp(absSpd / 10.6, 0.9, 1.32);
       }
     } else {
-      const yawDelta = normalizeAngleDiff(targetYaw, currentYawRef.current);
-      currentYawRef.current += yawDelta * Math.min(1, dt * 3.2);
-      if (Math.abs(yawDelta) > 0.28) {
-        effectiveGait = yawDelta > 0 ? 'TurnLeft' : 'TurnRight';
-      } else {
-        effectiveGait = gait;
+      // Guided Tour / Chapter Choreography Mode
+      bankRollRef.current = THREE.MathUtils.lerp(bankRollRef.current, 0, Math.min(1, dt * 8));
+      const rawGoalDist = Math.hypot(targetPosition[0] - cur.x, targetPosition[1] - cur.z);
+
+      if (rawGoalDist > 12.0) {
+        const zSign = targetPosition[1] < cur.z ? 1 : -1;
+        const appZ = targetPosition[1] + zSign * 3.5;
+        const appX = getTrailCenterX(appZ);
+        cur.set(appX, sampleTerrainY(appX, appZ), appZ);
+        currentYawRef.current = Math.atan2(targetPosition[0] - appX, targetPosition[1] - appZ);
       }
+
+      const [steerX, steerZ] = steerForestHorseTarget(
+        cur.x,
+        cur.z,
+        targetPosition[0],
+        targetPosition[1],
+        obstacles
+      );
+      const goalDist = Math.hypot(targetPosition[0] - cur.x, targetPosition[1] - cur.z);
+      const dx = steerX - cur.x;
+      const dz = steerZ - cur.z;
+      const dist = Math.hypot(dx, dz);
+
+      if (goalDist > 0.22 && dist > 0.05) {
+        const moveAngle = Math.atan2(dx, dz);
+        const yawDelta = normalizeAngleDiff(moveAngle, currentYawRef.current);
+        currentYawRef.current += yawDelta * Math.min(1, dt * 4.4);
+
+        const speed = goalDist > 12 ? 9.6 : goalDist > 4 ? 5.2 : 2.6;
+        const step = Math.min(goalDist, speed * dt);
+        cur.x += (dx / dist) * step;
+        cur.z += (dz / dist) * step;
+
+        if (Math.abs(yawDelta) > 0.55) {
+          effectiveGait = yawDelta > 0 ? 'TurnLeft' : 'TurnRight';
+        } else if (goalDist > 10) {
+          effectiveGait = 'Gallop';
+        } else if (goalDist > 3.5) {
+          effectiveGait = 'Trot';
+        } else {
+          effectiveGait = 'Walk';
+        }
+      } else {
+        const yawDelta = normalizeAngleDiff(targetYaw, currentYawRef.current);
+        currentYawRef.current += yawDelta * Math.min(1, dt * 3.2);
+        if (Math.abs(yawDelta) > 0.28) {
+          effectiveGait = yawDelta > 0 ? 'TurnLeft' : 'TurnRight';
+        } else {
+          effectiveGait = gait;
+        }
+      }
+
+      const groundY = sampleTerrainY(cur.x, cur.z);
+      cur.y = THREE.MathUtils.lerp(cur.y, groundY, Math.min(1, dt * 12));
     }
 
-    if (Object.keys(actionsRef.current).length > 0 && currentClipRef.current !== effectiveGait) {
-      switchClip(effectiveGait);
+    if (Object.keys(actionsRef.current).length > 0) {
+      switchClip(effectiveGait, clipTimeScale);
     }
 
-    // Ground contact + subtle terrain-conformed pitch & roll across slopes
-    const groundY = sampleTerrainY(cur.x, cur.z);
-    cur.y = THREE.MathUtils.lerp(cur.y, groundY, Math.min(1, dt * 12));
+    // Slope conformance + agile jump pitch + turn lean
     const { pitch, roll } = sampleTerrainSlope(cur.x, cur.z, currentYawRef.current);
-    currentPitchRef.current = THREE.MathUtils.lerp(currentPitchRef.current, pitch, Math.min(1, dt * 8));
-    currentRollRef.current = THREE.MathUtils.lerp(currentRollRef.current, roll, Math.min(1, dt * 8));
+    const airPitch = airOffsetRef.current > 0.04 ? THREE.MathUtils.clamp(-vyRef.current * 0.045, -0.28, 0.26) : 0;
+    currentPitchRef.current = THREE.MathUtils.lerp(
+      currentPitchRef.current,
+      airOffsetRef.current > 0.04 ? airPitch : pitch,
+      Math.min(1, dt * 9)
+    );
+    currentRollRef.current = THREE.MathUtils.lerp(
+      currentRollRef.current,
+      roll + bankRollRef.current,
+      Math.min(1, dt * 8)
+    );
 
     group.position.copy(cur);
     group.rotation.order = 'YXZ';
@@ -274,17 +460,25 @@ export const RiggedWhiteHorse: React.FC<Props> = ({
     if (liveTransformRef) {
       liveTransformRef.current.position.copy(cur);
       liveTransformRef.current.yaw = currentYawRef.current;
+      liveTransformRef.current.speed = mode === 'explore' ? Math.abs(exploreSpeedRef.current) : 0;
+      liveTransformRef.current.airOffset = airOffsetRef.current;
+      liveTransformRef.current.activeGait = effectiveGait;
+      liveTransformRef.current.jumpableNearby = jumpableNearby;
     }
 
     // Advance skeletal AnimationMixer
     if (mixerRef.current) {
-      mixerRef.current.update(dt);
+      mixerRef.current.update(mode === 'explore' ? Math.min(rawDelta, 0.14) : dt);
     }
 
-    // Sync subtle procedural hoof steps when actively stepping
-    if (onHoofStep && (effectiveGait === 'Walk' || effectiveGait === 'Trot' || effectiveGait === 'Gallop')) {
-      const cadence = effectiveGait === 'Gallop' ? 0.24 : effectiveGait === 'Trot' ? 0.36 : 0.54;
-      hoofTimerRef.current += dt;
+    // Sync subtle procedural hoof steps when actively stepping on ground
+    if (
+      onHoofStep &&
+      airOffsetRef.current <= 0.04 &&
+      (effectiveGait === 'Walk' || effectiveGait === 'Trot' || effectiveGait === 'Gallop')
+    ) {
+      const cadence = effectiveGait === 'Gallop' ? 0.22 : effectiveGait === 'Trot' ? 0.35 : 0.52;
+      hoofTimerRef.current += frameDt;
       if (hoofTimerRef.current >= cadence) {
         hoofTimerRef.current = 0;
         onHoofStep(effectiveGait === 'Gallop' ? 0.9 : effectiveGait === 'Trot' ? 0.65 : 0.42);

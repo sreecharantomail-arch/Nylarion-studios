@@ -12,6 +12,7 @@
     "create-admin": "node scripts/create-admin.mjs",
     "test:api": "node --test tests/api.test.mjs",
     "test:e2e": "node tests/e2e.spec.mjs",
+    "test:explore": "node tests/explore.spec.mjs",
     "load-test": "node scripts/load-test.mjs"
   },
   "dependencies": {

@@ -79,6 +79,10 @@ export const ForestAtmosphere: React.FC<Props> = ({ quality, paused = false, sky
 
   // Load Poly Haven alps_field_2k HDR-derived equirectangular map for subtle physical PBR reflections
   useEffect(() => {
+    if (quality === 'low') {
+      scene.environment = null;
+      return;
+    }
     let active = true;
     const loader = new THREE.TextureLoader();
     const pmrem = new THREE.PMREMGenerator(gl);
@@ -112,7 +116,7 @@ export const ForestAtmosphere: React.FC<Props> = ({ quality, paused = false, sky
       rawTex?.dispose();
       pmrem.dispose();
     };
-  }, [gl, scene]);
+  }, [gl, scene, quality]);
 
   const skyMat = useMemo(
     () =>

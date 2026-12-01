@@ -1,6 +1,6 @@
 """Compile Nylarion Studios' unrigged Tripo horse FBX into a genuine rigged,
 skinned GLB with 20 skeletal bones, anatomical PBR vertex coloring, and
-real skeletal animation clips (Idle, Walk, Trot, Gallop, TurnLeft, TurnRight, Stop)
+real skeletal animation clips (Idle, Walk, Trot, Gallop, TurnLeft, TurnRight, Stop, Jump, Land)
 for THREE.AnimationMixer.
 
 NOTE: This produces a clean auto-rigged preview asset at
@@ -383,6 +383,62 @@ def build_animations():
             (17, "rotation"): euler_x_quat(-16.0 * ease),
         }
     add_clip("Stop", 0.8, 12, stop_fn)
+
+    # 8. Jump (0.72s): Rear push-off -> foreleg tuck over apex -> outstretched descent
+    def jump_fn(_p, u):
+        # Smooth bell curves across takeoff (u<0.35), apex tuck (0.35..0.72), landing reach (u>0.72)
+        lift = math.sin(u * math.pi)
+        pitch = -22.0 * (1.0 - 2.0 * u)  # nose up -22 deg at takeoff -> +22 deg descending
+        fore_tuck = math.sin(min(1.0, u / 0.72) * math.pi)
+        hind_push = max(0.0, 1.0 - u * 2.4)
+        hind_tuck = math.sin(max(0.0, (u - 0.25) / 0.75) * math.pi)
+        reach_down = max(0.0, (u - 0.65) / 0.35)
+        return {
+            (0, "translation"): [0.0, 0.92 + 0.05 * lift, 0.0],
+            (1, "rotation"): euler_x_quat(pitch * 0.65),
+            (2, "rotation"): euler_x_quat(-8.0 * lift),
+            (3, "rotation"): euler_x_quat(pitch * 0.45),
+            (4, "rotation"): euler_x_quat(12.0 * lift + pitch * 0.35),
+            (5, "rotation"): euler_x_quat(-8.0 * lift),
+            (6, "rotation"): euler_x_quat(32.0 + 10.0 * lift),
+            (7, "rotation"): euler_x_quat(18.0 + 12.0 * lift),
+            (8, "rotation"): euler_x_quat(-38.0 * fore_tuck - 26.0 * reach_down),
+            (9, "rotation"): euler_x_quat(68.0 * fore_tuck - 12.0 * reach_down),
+            (10, "rotation"): euler_x_quat(18.0 * fore_tuck),
+            (11, "rotation"): euler_x_quat(-34.0 * fore_tuck - 24.0 * reach_down),
+            (12, "rotation"): euler_x_quat(64.0 * fore_tuck - 10.0 * reach_down),
+            (13, "rotation"): euler_x_quat(16.0 * fore_tuck),
+            (14, "rotation"): euler_x_quat(36.0 * hind_push - 30.0 * hind_tuck),
+            (15, "rotation"): euler_x_quat(-16.0 * hind_push + 52.0 * hind_tuck),
+            (16, "rotation"): euler_x_quat(-12.0 * hind_tuck),
+            (17, "rotation"): euler_x_quat(34.0 * hind_push - 28.0 * hind_tuck),
+            (18, "rotation"): euler_x_quat(-14.0 * hind_push + 48.0 * hind_tuck),
+            (19, "rotation"): euler_x_quat(-12.0 * hind_tuck),
+        }
+    add_clip("Jump", 0.72, 18, jump_fn)
+
+    # 9. Land (0.42s): Cushioned touchdown absorption & spring back to stance
+    def land_fn(_p, u):
+        impact = math.sin(u * math.pi)
+        damp = impact * (1.0 - u * 0.35)
+        return {
+            (0, "translation"): [0.0, 0.92 - 0.085 * damp, 0.0],
+            (1, "rotation"): euler_x_quat(8.0 * damp),
+            (2, "rotation"): euler_x_quat(5.0 * damp),
+            (3, "rotation"): euler_x_quat(-7.0 * damp),
+            (4, "rotation"): euler_x_quat(14.0 * damp),
+            (5, "rotation"): euler_x_quat(-8.0 * damp),
+            (6, "rotation"): euler_x_quat(22.0 * (1.0 - u)),
+            (8, "rotation"): euler_x_quat(-16.0 * damp),
+            (9, "rotation"): euler_x_quat(24.0 * damp),
+            (11, "rotation"): euler_x_quat(-14.0 * damp),
+            (12, "rotation"): euler_x_quat(22.0 * damp),
+            (14, "rotation"): euler_x_quat(-12.0 * damp),
+            (15, "rotation"): euler_x_quat(22.0 * damp),
+            (17, "rotation"): euler_x_quat(-12.0 * damp),
+            (18, "rotation"): euler_x_quat(20.0 * damp),
+        }
+    add_clip("Land", 0.42, 12, land_fn)
 
     return clips
 

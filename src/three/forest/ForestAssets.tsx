@@ -110,6 +110,59 @@ function applyWindMaterialPatch(
   std.needsUpdate = true;
 }
 
+const _camForward = new THREE.Vector3();
+
+const Z_BANDS = [
+  { centerZ: 26, minZ: 14, maxZ: 999 },
+  { centerZ: 2, minZ: -10, maxZ: 14 },
+  { centerZ: -23, minZ: -36, maxZ: -10 },
+  { centerZ: -49, minZ: -62, maxZ: -36 },
+  { centerZ: -75, minZ: -88, maxZ: -62 },
+  { centerZ: -102, minZ: -999, maxZ: -88 },
+] as const;
+
+const DETAIL_ASSETS = new Set<ForestAssetId>([
+  'fern_cluster_01',
+  'fern_cluster_02',
+  'grass_tuft_forest',
+  'grass_tuft_meadow',
+  'shrub_flower',
+  'shrub_woodland',
+  'moss_patch',
+  'moss_rock_01',
+  'moss_rock_02',
+  'boulder_granite',
+  'fallen_log',
+  'dead_log_pine',
+  'tree_roots',
+]);
+
+function isBandVisible(
+  camera: THREE.Camera,
+  bandCenterZ: number,
+  maxDist: number
+): boolean {
+  const dz = bandCenterZ - camera.position.z;
+  const edgeDist = Math.max(0, Math.abs(dz) - 14);
+  if (edgeDist > maxDist) return false;
+  camera.getWorldDirection(_camForward);
+  if (_camForward.z * dz < -22) return false;
+  return true;
+}
+
+const BandGroup: React.FC<{
+  bandCenterZ: number;
+  maxDist: number;
+  children: React.ReactNode;
+}> = ({ bandCenterZ, maxDist, children }) => {
+  const groupRef = useRef<THREE.Group>(null);
+  useFrame(({ camera }) => {
+    if (!groupRef.current) return;
+    groupRef.current.visible = isBandVisible(camera, bandCenterZ, maxDist);
+  });
+  return <group ref={groupRef}>{children}</group>;
+};
+
 const InstancedPrimitiveBatch: React.FC<{
   geometry: THREE.BufferGeometry;
   material: THREE.Material;
@@ -133,6 +186,9 @@ const InstancedPrimitiveBatch: React.FC<{
     }
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();
+    if (mesh.boundingSphere) {
+      mesh.boundingSphere.radius += 2.5;
+    }
   }, [placements]);
 
   if (placements.length === 0) return null;
@@ -143,7 +199,7 @@ const InstancedPrimitiveBatch: React.FC<{
       args={[geometry, material, placements.length]}
       castShadow={castShadow}
       receiveShadow={receiveShadow}
-      frustumCulled={false}
+      frustumCulled={true}
     />
   );
 };
@@ -218,6 +274,10 @@ const FlowerMeadowLayer: React.FC<{
     }
     stemRef.current.instanceMatrix.needsUpdate = true;
     headRef.current.instanceMatrix.needsUpdate = true;
+    stemRef.current.computeBoundingSphere();
+    headRef.current.computeBoundingSphere();
+    if (stemRef.current.boundingSphere) stemRef.current.boundingSphere.radius += 1.0;
+    if (headRef.current.boundingSphere) headRef.current.boundingSphere.radius += 1.0;
     if (headRef.current.instanceColor) {
       headRef.current.instanceColor.needsUpdate = true;
       (headRef.current.material as THREE.Material).needsUpdate = true;
@@ -237,8 +297,8 @@ const FlowerMeadowLayer: React.FC<{
 
   return (
     <group name="FlowerValleyWildflowers">
-      <instancedMesh ref={stemRef} args={[stemGeo, stemMat, wildflowers.length]} frustumCulled={false} />
-      <instancedMesh ref={headRef} args={[headGeo, headMat, wildflowers.length]} frustumCulled={false} />
+      <instancedMesh ref={stemRef} args={[stemGeo, stemMat, wildflowers.length]} frustumCulled={true} />
+      <instancedMesh ref={headRef} args={[headGeo, headMat, wildflowers.length]} frustumCulled={true} />
     </group>
   );
 };
@@ -320,39 +380,72 @@ export const ForestAssets: React.FC<Props> = ({
 
   const castEnabled = quality !== 'low';
   const receiveEnabled = quality !== 'low';
+  const detailMaxDist = quality === 'high' ? 68 : quality === 'medium' ? 48 : 36;
+  const canopyMaxDist = quality === 'high' ? 115 : quality === 'medium' ? 96 : 72;
+
+  const bandedPlacements = useMemo(() => {
+    return Z_BANDS.map((band) => {
+      const canopyItems: Array<{ id: ForestAssetId; list: AssetPlacement[] }> = [];
+      const detailItems: Array<{ id: ForestAssetId; list: AssetPlacement[] }> = [];
+      for (const id of ALL_ASSET_IDS) {
+        const list = layout.placements[id].filter((p) => p.z >= band.minZ && p.z < band.maxZ);
+        if (list.length === 0) continue;
+        if (DETAIL_ASSETS.has(id)) detailItems.push({ id, list });
+        else canopyItems.push({ id, list });
+      }
+      return { band, canopyItems, detailItems };
+    });
+  }, [layout]);
 
   return (
     <group name="PolyHavenForestCollection">
-      {ALL_ASSET_IDS.map((id) => {
-        const prims = assets[id];
-        const placements = layout.placements[id];
-        if (!prims || placements.length === 0) return null;
-        const isHeroShadowAsset = SHADOW_CASTER_ASSETS.has(id);
-
-        return (
-          <group key={id} name={`ForestGroup_${id}`}>
-            {prims.map((prim, idx) => {
-              // Cast shadows from all trunks/solids (idx === 0); only include canopy foliage shadows on High preset
-              const shouldCast =
-                castEnabled &&
-                isHeroShadowAsset &&
-                (quality === 'high' || idx === 0);
-              return (
+      {bandedPlacements.map(({ band, canopyItems, detailItems }, bIdx) => (
+        <React.Fragment key={bIdx}>
+          <BandGroup bandCenterZ={band.centerZ} maxDist={canopyMaxDist}>
+            {canopyItems.map(({ id, list }) => {
+              const prims = assets[id];
+              if (!prims) return null;
+              const isHeroShadowAsset = SHADOW_CASTER_ASSETS.has(id);
+              return prims.map((prim, idx) => (
                 <InstancedPrimitiveBatch
-                  key={`${id}_${idx}`}
+                  key={`${id}_${idx}_c${bIdx}`}
                   geometry={prim.geometry}
                   material={prim.material}
-                  placements={placements}
-                  castShadow={shouldCast}
+                  placements={list}
+                  castShadow={
+                    castEnabled && isHeroShadowAsset && (quality === 'high' || idx === 0)
+                  }
                   receiveShadow={receiveEnabled}
                 />
-              );
+              ));
             })}
-          </group>
-        );
-      })}
+          </BandGroup>
 
-      <FlowerMeadowLayer wildflowers={layout.wildflowers} windUniform={windTime} />
+          <BandGroup bandCenterZ={band.centerZ} maxDist={detailMaxDist}>
+            {detailItems.map(({ id, list }) => {
+              const prims = assets[id];
+              if (!prims) return null;
+              const isHeroShadowAsset = SHADOW_CASTER_ASSETS.has(id);
+              return prims.map((prim, idx) => (
+                <InstancedPrimitiveBatch
+                  key={`${id}_${idx}_d${bIdx}`}
+                  geometry={prim.geometry}
+                  material={prim.material}
+                  placements={list}
+                  castShadow={
+                    castEnabled && isHeroShadowAsset && (quality === 'high' || idx === 0)
+                  }
+                  receiveShadow={receiveEnabled}
+                />
+              ));
+            })}
+          </BandGroup>
+        </React.Fragment>
+      ))}
+
+      <BandGroup bandCenterZ={-51} maxDist={detailMaxDist}>
+        <FlowerMeadowLayer wildflowers={layout.wildflowers} windUniform={windTime} />
+      </BandGroup>
     </group>
   );
 };
