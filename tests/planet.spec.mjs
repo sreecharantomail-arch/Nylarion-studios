@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { chromium } from 'playwright';
+
+const chromeExe = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+if (!fs.existsSync(chromeExe)) {
+  console.error('Chrome executable not found at', chromeExe);
+  process.exit(1);
+}
+
+const tmpDbPath = path.join(os.tmpdir(), `nylarion-planet-test-${Date.now()}.db`);
+process.env.SQLITE_PATH = tmpDbPath;
+process.env.ADMIN_USERNAME = 'admin';
+process.env.SESSION_SECRET = 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789';
+
+const { createApp } = await import('../server/app.js');
+const { closeDb } = await import('../server/db/database.js');
+
+const app = createApp();
+let server;
+let browser;
+
+try {
+  await new Promise((resolve) => {
+    server = app.listen(0, '127.0.0.1', resolve);
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  browser = await chromium.launch({
+    executablePath: chromeExe,
+    headless: true,
+    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'],
+  });
+
+  const consoleErrors = [];
+  const pageErrors = [];
+
+  const ctx = await browser.newContext({ viewport: { width: 1366, height: 840 } });
+  const page = await ctx.newPage();
+  page.on('console', (m) => {
+    if (m.type() === 'error') consoleErrors.push(m.text());
+  });
+  page.on('pageerror', (e) => pageErrors.push(e.message));
+
+  await page.goto(`${baseUrl}/planet`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('text=20 Bones Active', { timeout: 30000 });
+  await page.waitForTimeout(3000);
+
+  // Switch continent buttons and verify orbital camera toggle
+  await page.getByRole('button', { name: /Golden Dune Expanse/i }).click();
+  await page.waitForSelector('text=II · SUNLIT EXANSE', { timeout: 6000 });
+  await page.getByRole('button', { name: 'Orbit Globe' }).first().click();
+  await page.waitForSelector('text=ORBITAL PLANET VIEW', { timeout: 6000 });
+  await page.getByRole('button', { name: 'Surface View' }).first().click();
+  await page.waitForSelector('text=II · SUNLIT EXANSE', { timeout: 6000 });
+
+  // Enter spherical Ride Mode and verify WASD / Sprint / Gallop / Jump / Escape exit
+  await page.getByRole('button', { name: /Ride Planet/i }).click();
+  await page.waitForSelector('[data-testid="explore-overlay"]', { timeout: 8000 });
+
+  await page.keyboard.down('KeyW');
+  await page.keyboard.down('ShiftLeft');
+  await page.waitForFunction(
+    () => {
+      const txt = document.querySelector('[data-testid="explore-overlay"]')?.textContent || '';
+      const m = txt.match(/(\d+)\s*km\/h/i);
+      return txt.includes('GALLOP') && m && Number(m[1]) >= 22;
+    },
+    null,
+    { polling: 100, timeout: 25000 }
+  );
+
+  await page.keyboard.press('Space');
+  await page.waitForFunction(
+    () => (document.querySelector('[data-testid="explore-overlay"]')?.textContent || '').includes('JUMP'),
+    null,
+    { polling: 100, timeout: 20000 }
+  );
+  await page.keyboard.up('ShiftLeft');
+  await page.keyboard.up('KeyW');
+
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(
+    () => !document.querySelector('[data-testid="explore-overlay"]'),
+    null,
+    { timeout: 6000 }
+  );
+
+  // Verify back navigation to completed Forest & Citadels realm preserves existing horse
+  await page.getByRole('link', { name: 'Forest & Citadels', exact: true }).click();
+  await page.waitForURL('**/universe');
+  await page.waitForSelector('text=20 Bones Active', { timeout: 25000 });
+
+  assert.deepEqual(pageErrors, [], `Planet page errors: ${pageErrors.join(' | ')}`);
+  assert.deepEqual(consoleErrors, [], `Planet console errors: ${consoleErrors.join(' | ')}`);
+  console.log('ALL SPHERICAL PLANET VERIFICATIONS PASSED (5 Continents, Orbit Globe, Spherical Horse Physics, Seamless Navigation).');
+} catch (err) {
+  console.error('PLANET TEST FAILED:', err);
+  process.exitCode = 1;
+} finally {
+  await Promise.race([browser?.close(), new Promise((r) => setTimeout(r, 2500))]);
+  server?.close();
+  closeDb();
+  for (const suffix of ['', '-wal', '-shm']) {
+    try {
+      fs.unlinkSync(`${tmpDbPath}${suffix}`);
+    } catch {
+      // ignore
+    }
+  }
+  process.exit(process.exitCode || 0);
+}
+

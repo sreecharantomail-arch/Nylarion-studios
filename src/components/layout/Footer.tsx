@@ -39,6 +39,7 @@ export const Footer: React.FC = () => {
             </h3>
             <ul className="space-y-2 text-sm text-slate-300">
               <li><Link to="/universe" className="hover:text-cyan-mist transition">3D Realm Experience</Link></li>
+              <li><Link to="/planet" className="hover:text-cyan-mist transition">Spherical Fantasy Planet</Link></li>
               <li><Link to="/about" className="hover:text-cyan-mist transition">About & Philosophy</Link></li>
               <li><Link to="/journal" className="hover:text-cyan-mist transition">Development Journal</Link></li>
               <li><Link to="/technology" className="hover:text-cyan-mist transition">Technology Stack</Link></li>

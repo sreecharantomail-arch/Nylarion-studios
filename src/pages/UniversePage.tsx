@@ -42,12 +42,20 @@ export const UniversePage: React.FC = () => {
               Seven Connected Realms &amp; Citadels
             </h2>
           </div>
-          <Link
-            to="/games"
-            className="text-xs font-sub font-bold tracking-[0.18em] uppercase text-cyan-mist hover:underline"
-          >
-            Jump to Game Portfolio &rarr;
-          </Link>
+          <div className="flex flex-wrap gap-4 items-center">
+            <Link
+              to="/planet"
+              className="px-3.5 py-1.5 rounded-lg border border-gold/50 bg-gold/10 text-xs font-sub font-bold tracking-[0.18em] uppercase text-gold hover:bg-gold hover:text-obsidian transition"
+            >
+              Open Spherical Planet World &rarr;
+            </Link>
+            <Link
+              to="/games"
+              className="text-xs font-sub font-bold tracking-[0.18em] uppercase text-cyan-mist hover:underline"
+            >
+              Jump to Game Portfolio &rarr;
+            </Link>
+          </div>
         </div>
 
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-4">

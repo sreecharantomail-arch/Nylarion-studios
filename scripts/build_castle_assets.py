@@ -189,10 +189,15 @@ def extract_gltf_nodes_to_raw(
     )
 
 
-def copy_opt_tex(src_path: pathlib.Path, out_name: str, max_res: int = 512) -> str:
-    """Normalize downloaded texture into CASTLE_MODEL_TEX as compact web JPEG/PNG."""
-    CASTLE_MODEL_TEX.mkdir(parents=True, exist_ok=True)
-    dst = CASTLE_MODEL_TEX / out_name
+def copy_opt_tex(
+    src_path: pathlib.Path,
+    out_name: str,
+    max_res: int = 512,
+    tex_dir: pathlib.Path = CASTLE_MODEL_TEX,
+) -> str:
+    """Normalize downloaded texture into tex_dir as compact web JPEG/PNG."""
+    tex_dir.mkdir(parents=True, exist_ok=True)
+    dst = tex_dir / out_name
     if src_path.exists():
         im = Image.open(src_path)
         if dst.suffix.lower() == ".png":
@@ -216,9 +221,11 @@ def export_castle_glb(
     orig_mats: List[Dict],
     max_tex_res: int = 512,
     emissive_mats: Optional[Dict[str, List[float]]] = None,
+    tex_dir: Optional[pathlib.Path] = None,
 ) -> Dict:
     """Write an optimized glTF 2.0 binary (.glb) preserving full ORM/Normal/Emissive materials."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    resolved_tex_dir = tex_dir or (out_path.parent / "textures")
     smooth_n = compute_smooth_normals(raw.verts, raw.tris)
 
     used_mat_indices = sorted(set(int(x) for x in raw.tri_mats))
@@ -235,7 +242,7 @@ def export_castle_glb(
         img_idx = src_gltf["textures"][ti]["source"]
         src_uri = src_gltf["images"][img_idx]["uri"]
         fname = pathlib.Path(src_uri).name
-        rel = copy_opt_tex(src_dir / src_uri, fname, max_res=max_tex_res)
+        rel = copy_opt_tex(src_dir / src_uri, fname, max_res=max_tex_res, tex_dir=resolved_tex_dir)
         if rel not in img_map:
             img_map[rel] = len(images)
             images.append({"uri": rel})
@@ -408,12 +415,12 @@ def ground_center_raw(
     return RawMesh(raw.mesh_name, raw.obj_name, v, raw.tris.copy(), raw.tri_uvs.copy(), raw.tri_mats.copy(), list(raw.mat_names))
 
 
-def download_pbr_texture_set(slug: str) -> None:
+def download_pbr_texture_set(slug: str, out_dir: pathlib.Path = CASTLE_MAT_TEX) -> None:
     """Download 1K Diffuse and Normal maps from Poly Haven cleanly and downscale to compact 512px web JPEGs."""
-    CASTLE_MAT_TEX.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
     files = fetch_json(f"https://api.polyhaven.com/files/{slug}")
     for map_key, out_suffix in [("Diffuse", "diff"), ("nor_gl", "nor"), ("Rough", "rough")]:
-        out_p = CASTLE_MAT_TEX / f"{slug}_{out_suffix}.jpg"
+        out_p = out_dir / f"{slug}_{out_suffix}.jpg"
         m_dict = files.get(map_key) or {}
         if not isinstance(m_dict, dict):
             continue
@@ -427,7 +434,7 @@ def download_pbr_texture_set(slug: str) -> None:
         if max(im.size) > 512:
             im.thumbnail((512, 512), Image.Resampling.LANCZOS)
         im.save(out_p, quality=82, optimize=True)
-    print(f"  pbr set {slug:24s} -> ready in public/assets/castles/textures/")
+    print(f"  pbr set {slug:24s} -> ready in {out_dir.relative_to(ROOT).as_posix()}/")
 
 
 def main() -> None:

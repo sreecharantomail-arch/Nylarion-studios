@@ -79,7 +79,6 @@ export const RealmEnvironment: React.FC<Props> = ({
       <CastleModelInstances
         layout={openWorldLayout}
         quality={quality}
-        activeChapter={activeChapter}
         startLoading={heroReady}
       />
 

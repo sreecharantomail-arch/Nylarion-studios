@@ -12,6 +12,7 @@ import { api } from './services/api';
 // Code-split routes to keep initial bundle lean
 const HomePage = lazy(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
 const UniversePage = lazy(() => import('./pages/UniversePage').then((m) => ({ default: m.UniversePage })));
+const PlanetPage = lazy(() => import('./pages/PlanetPage').then((m) => ({ default: m.PlanetPage })));
 const AboutPage = lazy(() => import('./pages/AboutPage').then((m) => ({ default: m.AboutPage })));
 const GamesPage = lazy(() => import('./pages/GamesPage').then((m) => ({ default: m.GamesPage })));
 const GameDetailPage = lazy(() => import('./pages/GameDetailPage').then((m) => ({ default: m.GameDetailPage })));
@@ -63,6 +64,7 @@ export const App: React.FC = () => {
                   <Routes>
                     <Route path="/" element={<HomePage />} />
                     <Route path="/universe" element={<UniversePage />} />
+                    <Route path="/planet" element={<PlanetPage />} />
                     <Route path="/about" element={<AboutPage />} />
                     <Route path="/games" element={<GamesPage />} />
                     <Route path="/games/:slug" element={<GameDetailPage />} />

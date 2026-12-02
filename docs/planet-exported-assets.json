@@ -1,0 +1,296 @@
+[
+  {
+    "file": "desert_quiver_tree.glb",
+    "triangles": 1987,
+    "size_kb": 200.7,
+    "dimensions_m": [
+      1.5,
+      3.63,
+      1.26
+    ],
+    "raw_triangles": 150124,
+    "source": "Poly Haven quiver_tree_01",
+    "biome": "Desert Continent",
+    "license": "CC0 1.0 Public Domain"
+  },
+  {
+    "file": "desert_sandstone_cliff.glb",
+    "triangles": 2223,
+    "size_kb": 223.0,
+    "dimensions_m": [
+      7.12,
+      3.62,
+      3.34
+    ],
+    "raw_triangles": 94369,
+    "source": "Poly Haven namaqualand_cliff_01",
+    "biome": "Desert Continent",
+    "license": "CC0 1.0 Public Domain"
+  },
+  {
+    "file": "desert_boulder.glb",
+    "triangles": 1322,
+    "size_kb": 133.3,
+    "dimensions_m": [
+      1.49,
+      0.86,
+      2.64
+    ],
+    "raw_triangles": 24792,
+    "source": "Poly Haven namaqualand_boulders_01",
+    "biome": "Desert Continent",
+    "license": "CC0 1.0 Public Domain"
+  },
+  {
+    "file": "desert_scrub_bush.glb",
+    "triangles": 990,
+    "size_kb": 101.2,
+    "dimensions_m": [
+      1.24,
+      2.3,
+      1.32
+    ],
+    "raw_triangles": 29175,
+    "source": "Poly Haven othonna_cerarioides",
+    "biome": "Desert Continent",
+    "license": "CC0 1.0 Public Domain"
+  },
+  {
+    "file": "desert_dry_bush.glb",
+    "triangles": 961,
+    "size_kb": 99.4,
+    "dimensions_m": [
+      0.79,
+      0.59,
+      0.99
+    ],
+    "raw_triangles": 13151,
+    "source": "Poly Haven wild_rooibos_bush",
+    "biome": "Desert Continent",
+    "license": "CC0 1.0 Public Domain"
+  },
+  {
+    "file": "oasis_palm_canopy.glb",
+    "triangles": 2067,
+    "size_kb": 208.7,
+    "dimensions_m": [
+      1.35,
+      2.4,
+      1.17
+    ],
+    "raw_triangles": 23167,
+    "source": "Poly Haven pachira_aquatica_01",
+    "biome": "Desert Oasis / Coast",
+    "license": "CC0 1.0 Public Domain"
+  },
+  {
+    "file": "coastal_island_tree.glb",
+    "triangles": 2032,
+    "size_kb": 206.3,
+    "dimensions_m": [
+      4.79,
+      4.13,
+      4.82
+    ],
+    "raw_triangles": 1072213,
+    "source": "Poly Haven island_tree_02",
+    "biome": "Ocean & Coastal",
+    "license": "CC0 1.0 Public Domain"
+  },
+  {
+    "file": "tropical_shore_fern.glb",
+    "triangles": 1053,
+    "size_kb": 106.5,
+    "dimensions_m": [
+      0.53,
+      0.46,
+      0.68
+    ],
+    "raw_triangles": 3446,
+    "source": "Poly Haven calathea_orbifolia_01",
+    "biome": "Ocean & Coastal / Oasis",
+    "license": "CC0 1.0 Public Domain"
+  },
+  {
+    "file": "ocean_coastal_cliff.glb",
+    "triangles": 2187,
+    "size_kb": 219.4,
+    "dimensions_m": [
+      17.13,
+      2.4,
+      1.66
+    ],
+    "raw_triangles": 461824,
+    "source": "Poly Haven coastal_cliff_01",
+    "biome": "Ocean & Coastal",
+    "license": "CC0 1.0 Public Domain"
+  },
+  {
+    "file": "ocean_cliff_arch.glb",
+    "triangles": 2254,
+    "size_kb": 226.1,
+    "dimensions_m": [
+      11.26,
+      2.41,
+      2.08
+    ],
+    "raw_triangles": 943284,
+    "source": "Poly Haven coastal_cliff_02",
+    "biome": "Ocean & Coastal",
+    "license": "CC0 1.0 Public Domain"
+  },
+  {
+    "file": "coastal_reef_shelf.glb",
+    "triangles": 1762,
+    "size_kb": 177.1,
+    "dimensions_m": [
+      11.98,
+      1.22,
+      8.48
+    ],
+    "raw_triangles": 539491,
+    "source": "Poly Haven coast_line_01",
+    "biome": "Ocean & Coastal",
+    "license": "CC0 1.0 Public Domain"
+  },
+  {
+    "file": "underwater_reef_rock.glb",
+    "triangles": 1422,
+    "size_kb": 143.2,
+    "dimensions_m": [
+      9.84,
+      0.85,
+      10.25
+    ],
+    "raw_triangles": 1260423,
+    "source": "Poly Haven coast_rocks_02",
+    "biome": "Ocean & Coastal",
+    "license": "CC0 1.0 Public Domain"
+  },
+  {
+    "file": "coral_shell_relic.glb",
+    "triangles": 850,
+    "size_kb": 86.2,
+    "dimensions_m": [
+      0.61,
+      0.21,
+      0.32
+    ],
+    "raw_triangles": 12498,
+    "source": "Poly Haven lambis_shell",
+    "biome": "Ocean & Coastal",
+    "license": "CC0 1.0 Public Domain"
+  },
+  {
+    "file": "mountain_boulder_09.glb",
+    "triangles": 1414,
+    "size_kb": 142.4,
+    "dimensions_m": [
+      1.36,
+      0.6,
+      3.13
+    ],
+    "raw_triangles": 12416,
+    "source": "Poly Haven rock_09",
+    "biome": "Mountains & Frozen",
+    "license": "CC0 1.0 Public Domain"
+  },
+  {
+    "file": "harbor_wooden_pier.glb",
+    "triangles": 1408,
+    "size_kb": 143.0,
+    "dimensions_m": [
+      1.75,
+      3.03,
+      2.51
+    ],
+    "raw_triangles": 23280,
+    "source": "Poly Haven modular_wooden_pier",
+    "biome": "Ocean & Coastal",
+    "license": "CC0 1.0 Public Domain"
+  },
+  {
+    "file": "royal_harbor_ship.glb",
+    "triangles": 2728,
+    "size_kb": 280.4,
+    "dimensions_m": [
+      1.43,
+      5.19,
+      6.2
+    ],
+    "raw_triangles": 168317,
+    "source": "Poly Haven ship_pinnace",
+    "biome": "Ocean & Coastal",
+    "license": "CC0 1.0 Public Domain"
+  },
+  {
+    "file": "snow_pine_tree.glb",
+    "triangles": 2967,
+    "size_kb": 298.0,
+    "dimensions_m": [
+      6.53,
+      15.04,
+      6.31
+    ],
+    "raw_triangles": 2967,
+    "source": "Derived locally from pine_forest/pine_hero_01.glb + Poly Haven snow_02",
+    "biome": "Frozen Continent",
+    "license": "CC0 1.0 Public Domain"
+  },
+  {
+    "file": "glacier_ice_spire.glb",
+    "triangles": 3408,
+    "size_kb": 340.9,
+    "dimensions_m": [
+      3.78,
+      3.75,
+      3.85
+    ],
+    "raw_triangles": 2556,
+    "source": "Sculpted from Poly Haven rock_07 + AmbientCG Ice003 PBR",
+    "biome": "Frozen Continent",
+    "license": "CC0 1.0 Public Domain"
+  },
+  {
+    "file": "coral_reef_cluster.glb",
+    "triangles": 2280,
+    "size_kb": 228.6,
+    "dimensions_m": [
+      4.08,
+      1.16,
+      3.31
+    ],
+    "raw_triangles": 2280,
+    "source": "Sculpted from Poly Haven rock_09 + coral_ground_02 PBR",
+    "biome": "Ocean & Coastal",
+    "license": "CC0 1.0 Public Domain"
+  },
+  {
+    "file": "mountain_crag_07.glb",
+    "triangles": 1584,
+    "size_kb": 159.3,
+    "dimensions_m": [
+      4.46,
+      3.33,
+      4.03
+    ],
+    "raw_triangles": 1584,
+    "source": "Sculpted multi-lobe outcrop from Poly Haven rock_07",
+    "biome": "Mountains & Frozen",
+    "license": "CC0 1.0 Public Domain"
+  },
+  {
+    "file": "desert_sandstone_ruin.glb",
+    "triangles": 790,
+    "size_kb": 80.2,
+    "dimensions_m": [
+      6.08,
+      7.06,
+      2.19
+    ],
+    "raw_triangles": 1368,
+    "source": "Poly Haven modular_fort_01 gate geometry + red_sandstone_wall PBR",
+    "biome": "Desert Continent",
+    "license": "CC0 1.0 Public Domain"
+  }
+]

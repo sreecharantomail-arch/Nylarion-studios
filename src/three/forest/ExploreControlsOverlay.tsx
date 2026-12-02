@@ -9,6 +9,7 @@ interface Props {
   liveTransformRef: React.MutableRefObject<HorseLiveTransform>;
   exploreInputRef: React.MutableRefObject<ExploreControlInput>;
   onExit: () => void;
+  resolveAreaName?: () => string;
 }
 
 interface TelemetrySnapshot {
@@ -24,6 +25,7 @@ export const ExploreControlsOverlay: React.FC<Props> = ({
   liveTransformRef,
   exploreInputRef,
   onExit,
+  resolveAreaName,
 }) => {
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>({
     speedKmh: 0,
@@ -53,17 +55,17 @@ export const ExploreControlsOverlay: React.FC<Props> = ({
     if (!active) return;
     const timer = setInterval(() => {
       const live = liveTransformRef.current;
-      const area = getAreaInfoAtPosition(live.position.x, live.position.z);
+      const areaName = resolveAreaName ? resolveAreaName() : getAreaInfoAtPosition(live.position.x, live.position.z).name;
       setTelemetry({
         speedKmh: Math.round(live.speed * 3.6),
         gait: live.activeGait,
-        areaName: area.name,
+        areaName,
         airborne: live.airOffset > 0.08,
         jumpableNearby: live.jumpableNearby,
       });
     }, 100);
     return () => clearInterval(timer);
-  }, [active, liveTransformRef]);
+  }, [active, liveTransformRef, resolveAreaName]);
 
   // Reset joystick/sprint inputs safely when exiting Explore Mode
   useEffect(() => {

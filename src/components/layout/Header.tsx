@@ -6,6 +6,7 @@ import { StudioControls } from '../ui/StudioControls';
 
 const PRIMARY_LINKS = [
   { label: 'Universe', to: '/universe' },
+  { label: 'Planet', to: '/planet' },
   { label: 'Games', to: '/games' },
   { label: 'About', to: '/about' },
   { label: 'Journal', to: '/journal' },

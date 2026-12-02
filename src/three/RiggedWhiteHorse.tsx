@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { sampleTerrainY, type HorseGait } from './chapters/chapterConfigs';
 import {
   resolveHorseCollision,
@@ -9,6 +8,12 @@ import {
   steerForestHorseTarget,
   type ObstacleCircle,
 } from './forest/forestTerrain';
+import {
+  applyHorseMicroMotion,
+  loadBestHorseAsset,
+  PREVIEW_HORSE_URL,
+  switchHorseClip,
+} from './horseLoader';
 
 export interface HorseAssetReport {
   source: 'artist' | 'preview' | 'loading' | 'error';
@@ -44,28 +49,6 @@ interface Props {
   paused?: boolean;
   onHoofStep?: (intensity: number) => void;
   onAssetReady?: (report: HorseAssetReport) => void;
-}
-
-const PREVIEW_HORSE_URL = '/models/nylarion-horse-preview.glb';
-
-async function loadBestHorseGltf(): Promise<{ gltf: GLTF; source: 'artist' | 'preview'; url: string }> {
-  const loader = new GLTFLoader();
-  let chosenUrl = PREVIEW_HORSE_URL;
-  let source: 'artist' | 'preview' = 'preview';
-  try {
-    const res = await fetch('/api/horse-asset');
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.url && (data.source === 'artist' || data.source === 'preview')) {
-        chosenUrl = data.url;
-        source = data.source;
-      }
-    }
-  } catch {
-    // fallback cleanly to bundled preview GLB
-  }
-  const gltf = await loader.loadAsync(chosenUrl);
-  return { gltf, source, url: chosenUrl };
 }
 
 function normalizeAngleDiff(target: number, current: number): number {
@@ -113,86 +96,28 @@ export const RiggedWhiteHorse: React.FC<Props> = ({
 
   useEffect(() => {
     let active = true;
-    loadBestHorseGltf()
-      .then(({ gltf, source, url }) => {
+    loadBestHorseAsset()
+      .then((asset) => {
         if (!active) return;
+        tailTipBoneRef.current = asset.tailTipBone;
+        headBoneRef.current = asset.headBone;
 
-        let bonesCount = 0;
-        gltf.scene.traverse((obj) => {
-          const mesh = obj as THREE.Mesh;
-          if (mesh.isMesh) {
-            mesh.castShadow = true;
-            mesh.receiveShadow = true;
-            const oldMat = mesh.material as THREE.MeshStandardMaterial;
-            if (source === 'preview' && oldMat) {
-              const matName = (oldMat.name || '').toLowerCase();
-              const isEye = matName.includes('eye') || (mesh.name || '').toLowerCase().includes('eye');
-              if (isEye) {
-                mesh.material = new THREE.MeshStandardMaterial({
-                  vertexColors: true,
-                  roughness: 0.04,
-                  metalness: 0.12,
-                  envMapIntensity: 1.9,
-                });
-              } else if (oldMat.map) {
-                mesh.material = new THREE.MeshStandardMaterial({
-                  map: oldMat.map,
-                  normalMap: oldMat.normalMap,
-                  normalScale: new THREE.Vector2(1.18, 1.18),
-                  roughnessMap: oldMat.roughnessMap,
-                  metalnessMap: oldMat.metalnessMap,
-                  aoMap: oldMat.aoMap,
-                  aoMapIntensity: 0.72,
-                  roughness: 1.0,
-                  metalness: 1.0,
-                  envMapIntensity: 1.25,
-                  side: THREE.DoubleSide,
-                });
-              } else {
-                mesh.material = new THREE.MeshStandardMaterial({
-                  vertexColors: true,
-                  roughness: 0.36,
-                  metalness: 0.24,
-                  envMapIntensity: 1.25,
-                  side: THREE.DoubleSide,
-                });
-              }
-            }
-          }
-          if ((obj as THREE.Bone).isBone) {
-            bonesCount += 1;
-            const bone = obj as THREE.Bone;
-            if (bone.name === 'TailTip') tailTipBoneRef.current = bone;
-            if (bone.name === 'Head') headBoneRef.current = bone;
-          }
-        });
-
-        const mixer = new THREE.AnimationMixer(gltf.scene);
-        const actionMap: Record<string, THREE.AnimationAction> = {};
-        const clipNames: string[] = [];
-
-        for (const clip of gltf.animations) {
-          const action = mixer.clipAction(clip);
-          action.enabled = true;
-          actionMap[clip.name] = action;
-          clipNames.push(clip.name);
-        }
-
-        const initialAction = actionMap[gait] || actionMap['Idle'] || Object.values(actionMap)[0];
+        const initialAction =
+          asset.actions[gait] || asset.actions['Idle'] || Object.values(asset.actions)[0];
         if (initialAction) {
           initialAction.reset().play();
           currentClipRef.current = initialAction.getClip().name;
         }
 
-        mixerRef.current = mixer;
-        actionsRef.current = actionMap;
-        setLoadedScene(gltf.scene);
+        mixerRef.current = asset.mixer;
+        actionsRef.current = asset.actions;
+        setLoadedScene(asset.scene);
 
         onAssetReady?.({
-          source,
-          url,
-          bonesCount,
-          clips: clipNames,
+          source: asset.source,
+          url: asset.url,
+          bonesCount: asset.bonesCount,
+          clips: asset.clips,
         });
       })
       .catch((err) => {
@@ -212,47 +137,9 @@ export const RiggedWhiteHorse: React.FC<Props> = ({
     };
   }, []);
 
-  // Resolve requested gait with clean clip fallback & speed-matched playback cadence
-  const switchClip = (desired: HorseGait, timeScale = 1) => {
-    const actions = actionsRef.current;
-    const fallback: HorseGait =
-      desired === 'Jump' && !actions['Jump']
-        ? 'Gallop'
-        : desired === 'Land' && !actions['Land']
-        ? 'Stop'
-        : desired;
-    const nextAction = actions[fallback] || actions['Idle'];
-    const prevAction = actions[currentClipRef.current];
-    if (!nextAction) return;
-
-    if (nextAction === prevAction) {
-      nextAction.setEffectiveTimeScale(timeScale);
-      return;
-    }
-
-    const isOneShot = fallback === 'Stop' || fallback === 'Jump' || fallback === 'Land';
-    nextAction.reset();
-    nextAction.enabled = true;
-    nextAction.setEffectiveTimeScale(timeScale);
-    nextAction.setEffectiveWeight(1);
-    if (isOneShot) {
-      nextAction.setLoop(THREE.LoopOnce, 1);
-      nextAction.clampWhenFinished = true;
-    } else {
-      nextAction.setLoop(THREE.LoopRepeat, Infinity);
-    }
-    nextAction.play();
-
-    if (prevAction) {
-      const fadeSec = fallback === 'Jump' || fallback === 'Land' ? 0.14 : 0.28;
-      prevAction.crossFadeTo(nextAction, fadeSec, true);
-    }
-    currentClipRef.current = fallback;
-  };
-
   useEffect(() => {
     if (mode === 'guided' && Object.keys(actionsRef.current).length > 0) {
-      switchClip(gait);
+      switchHorseClip(actionsRef.current, currentClipRef, gait);
     }
   }, [gait, mode]);
 
@@ -483,7 +370,7 @@ export const RiggedWhiteHorse: React.FC<Props> = ({
     }
 
     if (Object.keys(actionsRef.current).length > 0) {
-      switchClip(effectiveGait, clipTimeScale);
+      switchHorseClip(actionsRef.current, currentClipRef, effectiveGait, clipTimeScale);
     }
 
     // Slope conformance + agile jump pitch + turn lean
@@ -520,16 +407,8 @@ export const RiggedWhiteHorse: React.FC<Props> = ({
       mixerRef.current.update(mode === 'explore' ? Math.min(rawDelta, 0.14) : dt);
     }
 
-    // Subtle secondary breeze wave on TailTip & alert micro-poise on Head without overriding gait
-    const liveElapsed = typeof performance !== 'undefined' ? performance.now() * 0.001 : 0;
     const spdNorm = mode === 'explore' ? Math.min(1, Math.abs(exploreSpeedRef.current) / 11.5) : 0.25;
-    if (tailTipBoneRef.current) {
-      tailTipBoneRef.current.rotateX((0.08 + spdNorm * 0.14) * Math.sin(liveElapsed * (3.6 + spdNorm * 5.2)));
-      tailTipBoneRef.current.rotateZ((0.05 + spdNorm * 0.08) * Math.cos(liveElapsed * (2.4 + spdNorm * 3.1)));
-    }
-    if (headBoneRef.current && effectiveGait === 'Idle') {
-      headBoneRef.current.rotateZ(0.018 * Math.sin(liveElapsed * 1.4));
-    }
+    applyHorseMicroMotion(tailTipBoneRef.current, headBoneRef.current, effectiveGait, spdNorm);
 
     // Sync subtle procedural hoof steps when actively stepping on ground
     if (
