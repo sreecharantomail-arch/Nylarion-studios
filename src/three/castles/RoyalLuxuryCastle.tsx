@@ -1,0 +1,218 @@
+import React, { useEffect, useMemo } from 'react';
+import { Sparkles } from '@react-three/drei';
+import * as THREE from 'three';
+import type { GraphicsQuality } from '../../types/studio';
+import { ROYAL_CASTLE_CENTER, ROYAL_HALL_FLOOR_Y } from './castleLayout';
+import { mergeStaticPieces, type CastlePbrMaterialSet, type StaticPieceSpec } from './CastlePbrMaterials';
+
+interface Props {
+  quality: GraphicsQuality;
+  mats: CastlePbrMaterialSet;
+}
+
+export const RoyalLuxuryCastle: React.FC<Props> = ({ quality, mats }) => {
+  const rc = ROYAL_CASTLE_CENTER;
+  const ry = rc.y;
+  const hallFloorRelY = ROYAL_HALL_FLOOR_Y - ry;
+  const shadow = quality !== 'low';
+
+  const geos = useMemo(() => {
+    const marblePieces: StaticPieceSpec[] = [];
+    const marbleFloorPieces: StaticPieceSpec[] = [];
+    const ashlarPieces: StaticPieceSpec[] = [];
+    const slatePieces: StaticPieceSpec[] = [];
+    const goldPieces: StaticPieceSpec[] = [];
+    const velvetPieces: StaticPieceSpec[] = [];
+    const stainedPieces: StaticPieceSpec[] = [];
+    const hedgePieces: StaticPieceSpec[] = [];
+    const waterVeilPieces: StaticPieceSpec[] = [];
+
+    const addTower = (px: number, pz: number, radius: number, height: number, spireH: number) => {
+      ashlarPieces.push({ geometry: new THREE.CylinderGeometry(radius * 0.96, radius * 1.06, height, 8), pos: [px, height * 0.5, pz] });
+      marblePieces.push(
+        { geometry: new THREE.CylinderGeometry(radius * 1.04, radius * 1.04, 0.42, 8), pos: [px, height * 0.55, pz] },
+        { geometry: new THREE.CylinderGeometry(radius * 1.18, radius * 1.02, 0.95, 8), pos: [px, height + 0.35, pz] }
+      );
+      goldPieces.push(
+        { geometry: new THREE.CylinderGeometry(radius * 1.12, radius * 1.16, 0.16, 12), pos: [px, height + 0.88, pz] },
+        { geometry: new THREE.ConeGeometry(0.14, 1.9, 6), pos: [px, height + 0.9 + spireH + 0.85, pz] }
+      );
+      slatePieces.push({
+        geometry: new THREE.ConeGeometry(radius * 1.24, spireH, 8),
+        pos: [px, height + 0.9 + spireH * 0.5, pz],
+      });
+      stainedPieces.push({
+        geometry: new THREE.PlaneGeometry(0.42, 1.55),
+        pos: [px - radius * 0.96, height * 0.72, pz],
+        rot: [0, -Math.PI / 2, 0],
+      });
+    };
+
+    // 1. Courtyard Marble Promenade & Entry Steps
+    marbleFloorPieces.push({ geometry: new THREE.BoxGeometry(40.5, 0.14, 29.0), pos: [2.0, -0.04, 0] });
+    marblePieces.push(
+      { geometry: new THREE.BoxGeometry(1.6, 0.12, 10.6), pos: [-18.8, -0.09, 0] },
+      { geometry: new THREE.BoxGeometry(1.6, 0.12, 10.6), pos: [-18.15, -0.04, 0] }
+    );
+
+    // Gatehouse Towers & Span
+    addTower(-16.0, -5.1, 2.15, 11.8, 6.6);
+    addTower(-16.0, 5.1, 2.15, 11.8, 6.6);
+    ashlarPieces.push({ geometry: new THREE.BoxGeometry(2.9, 2.8, 7.6), pos: [-16.0, 7.6, 0] });
+    marblePieces.push({ geometry: new THREE.BoxGeometry(3.35, 0.55, 8.2), pos: [-16.0, 9.15, 0] });
+    goldPieces.push({ geometry: new THREE.CylinderGeometry(0.92, 0.92, 0.18, 12), pos: [-17.52, 7.65, 0], rot: [0, 0, Math.PI / 2] });
+    velvetPieces.push({ geometry: new THREE.CircleGeometry(0.64, 12), pos: [-17.64, 7.65, 0], rot: [0, -Math.PI / 2, 0] });
+
+    // 2. Corner Towers & Perimeter Curtain Walls
+    for (const [tx, tz, th, sp] of [
+      [-14.5, -13.8, 13.5, 7.2],
+      [-14.5, 13.8, 13.5, 7.2],
+      [19.0, -13.8, 15.2, 7.8],
+      [19.0, 13.8, 15.2, 7.8],
+    ]) {
+      addTower(tx, tz, 2.45, th, sp);
+    }
+
+    for (const wz of [-14.2, 14.2]) {
+      ashlarPieces.push({ geometry: new THREE.BoxGeometry(32.5, 7.6, 1.35), pos: [2.0, 3.8, wz] });
+      marblePieces.push({ geometry: new THREE.BoxGeometry(33.0, 0.35, 1.65), pos: [2.0, 7.75, wz] });
+      for (const mx of [-12, -8, -4, 0, 4, 8, 12]) {
+        ashlarPieces.push({ geometry: new THREE.BoxGeometry(1.65, 0.95, 1.4), pos: [2.0 + mx, 8.35, wz] });
+      }
+    }
+    for (const fz of [-9.6, 9.6]) {
+      ashlarPieces.push({ geometry: new THREE.BoxGeometry(1.45, 7.2, 6.4), pos: [-15.5, 3.6, fz] });
+    }
+
+    // 3. 3-Tier Royal Marble Fountain (local [-5.2, 0, 0])
+    marblePieces.push(
+      { geometry: new THREE.CylinderGeometry(2.88, 3.05, 0.76, 16, 1, true), pos: [-5.2, 0.38, 0] },
+      { geometry: new THREE.CylinderGeometry(0.38, 0.62, 2.2, 12), pos: [-5.2, 1.15, 0] },
+      { geometry: new THREE.CylinderGeometry(1.45, 0.42, 0.38, 16), pos: [-5.2, 1.38, 0] },
+      { geometry: new THREE.CylinderGeometry(0.92, 0.28, 0.32, 16), pos: [-5.2, 2.28, 0] }
+    );
+    goldPieces.push(
+      { geometry: new THREE.TorusGeometry(2.85, 0.11, 8, 24), pos: [-5.2, 0.76, 0], rot: [Math.PI / 2, 0, 0] },
+      { geometry: new THREE.SphereGeometry(0.26, 10, 10), pos: [-5.2, 2.85, 0] }
+    );
+    waterVeilPieces.push(
+      { geometry: new THREE.CylinderGeometry(0.88, 1.35, 1.0, 14, 1, true), pos: [-5.2, 1.85, 0] },
+      { geometry: new THREE.CylinderGeometry(1.38, 1.95, 0.75, 14, 1, true), pos: [-5.2, 0.98, 0] }
+    );
+
+    // Plaza Statue Plinths + Floral Parterres
+    for (const [px, pz, ph] of [
+      [-10.8, -6.8, 1.1],
+      [-10.8, 6.8, 1.1],
+      [1.2, -7.8, 0.8],
+      [1.2, 7.8, 0.8],
+    ]) {
+      marblePieces.push({ geometry: new THREE.BoxGeometry(1.75, ph, 1.75), pos: [px, ph * 0.5, pz] });
+      goldPieces.push({ geometry: new THREE.BoxGeometry(1.86, 0.1, 1.86), pos: [px, ph * 0.98, pz] });
+    }
+    for (const [bx, bz] of [
+      [-9.5, -10.6],
+      [-9.5, 10.6],
+      [-0.5, -10.6],
+      [-0.5, 10.6],
+    ]) {
+      marblePieces.push({ geometry: new THREE.BoxGeometry(4.4, 0.28, 3.2), pos: [bx, 0.14, bz] });
+      hedgePieces.push({ geometry: new THREE.BoxGeometry(3.9, 0.1, 2.7), pos: [bx, 0.29, bz] });
+    }
+
+    // 4. Enterable Vaulted Royal Throne Gallery (origin offset +13.6)
+    const hx = 13.6;
+    const hf = hallFloorRelY;
+    marblePieces.push(
+      { geometry: new THREE.BoxGeometry(14.2, hf, 21.6), pos: [hx, hf * 0.5, 0] },
+      { geometry: new THREE.BoxGeometry(1.1, hf * 0.7, 7.6), pos: [hx - 7.35, hf * 0.35, 0] },
+      { geometry: new THREE.BoxGeometry(1.55, 3.6, 7.2), pos: [hx - 6.8, hf + 8.6, 0] },
+      // Throne Dais
+      { geometry: new THREE.BoxGeometry(3.4, 0.32, 5.2), pos: [hx + 4.4, hf + 0.16, 0] },
+      { geometry: new THREE.BoxGeometry(2.1, 0.24, 3.4), pos: [hx + 4.85, hf + 0.4, 0] }
+    );
+    const hallFloorGeo = mergeStaticPieces([
+      { geometry: new THREE.PlaneGeometry(13.4, 20.6), pos: [hx, hf + 0.015, 0], rot: [-Math.PI / 2, 0, 0] },
+    ]);
+    goldPieces.push(
+      { geometry: new THREE.PlaneGeometry(12.4, 3.45), pos: [hx - 0.4, hf + 0.025, 0], rot: [-Math.PI / 2, 0, 0] },
+      { geometry: new THREE.RingGeometry(2.38, 2.65, 24), pos: [hx + 6.12, hf + 6.4, 0], rot: [0, -Math.PI / 2, 0] },
+      // Throne Gold Frame
+      { geometry: new THREE.BoxGeometry(1.05, 0.56, 1.28), pos: [hx + 5.0, hf + 0.94, 0] },
+      { geometry: new THREE.BoxGeometry(0.22, 2.25, 1.32), pos: [hx + 5.44, hf + 2.17, 0] },
+      { geometry: new THREE.CylinderGeometry(0.48, 0.48, 0.18, 12), pos: [hx + 5.42, hf + 3.47, 0] }
+    );
+    velvetPieces.push(
+      { geometry: new THREE.PlaneGeometry(12.2, 3.2), pos: [hx - 0.4, hf + 0.03, 0], rot: [-Math.PI / 2, 0, 0] },
+      { geometry: new THREE.BoxGeometry(0.92, 0.16, 1.12), pos: [hx + 5.0, hf + 1.24, 0] },
+      { geometry: new THREE.BoxGeometry(0.08, 1.85, 0.96), pos: [hx + 5.31, hf + 2.17, 0] }
+    );
+    for (const rx of [-4.2, 0.0, 4.2]) {
+      goldPieces.push({ geometry: new THREE.BoxGeometry(0.45, 0.65, 20.6), pos: [hx + rx, hf + 10.1, 0] });
+    }
+    ashlarPieces.push(
+      { geometry: new THREE.BoxGeometry(1.4, 10.4, 6.8), pos: [hx - 6.8, hf + 5.2, -6.8] },
+      { geometry: new THREE.BoxGeometry(1.4, 10.4, 6.8), pos: [hx - 6.8, hf + 5.2, 6.8] },
+      { geometry: new THREE.CylinderGeometry(0.1, 10.8, 4.6, 4), pos: [hx - 6.8, hf + 12.2, 0] },
+      { geometry: new THREE.BoxGeometry(13.8, 10.4, 1.1), pos: [hx, hf + 5.2, -10.4] },
+      { geometry: new THREE.BoxGeometry(13.8, 10.4, 1.1), pos: [hx, hf + 5.2, 10.4] },
+      { geometry: new THREE.BoxGeometry(1.35, 10.4, 21.0), pos: [hx + 6.8, hf + 5.2, 0] }
+    );
+    for (const sz of [-10.4, 10.4]) {
+      for (const wx of [-4.0, 0.0, 4.0]) {
+        stainedPieces.push({
+          geometry: new THREE.PlaneGeometry(1.6, 4.6),
+          pos: [hx + wx, hf + 5.8, sz > 0 ? sz - 0.58 : sz + 0.58],
+          rot: [0, sz > 0 ? Math.PI : 0, 0],
+        });
+      }
+    }
+    stainedPieces.push({
+      geometry: new THREE.CircleGeometry(2.45, 24),
+      pos: [hx + 6.08, hf + 6.4, 0],
+      rot: [0, -Math.PI / 2, 0],
+    });
+    slatePieces.push({ geometry: new THREE.BoxGeometry(15.0, 1.2, 22.4), pos: [hx, hf + 11.4, 0] });
+
+    return {
+      marble: mergeStaticPieces(marblePieces),
+      marbleFloor: mergeStaticPieces(marbleFloorPieces),
+      ashlar: mergeStaticPieces(ashlarPieces),
+      slate: mergeStaticPieces(slatePieces),
+      hallFloor: hallFloorGeo,
+      gold: mergeStaticPieces(goldPieces),
+      velvet: mergeStaticPieces(velvetPieces),
+      stained: mergeStaticPieces(stainedPieces),
+      hedge: mergeStaticPieces(hedgePieces),
+      waterVeil: mergeStaticPieces(waterVeilPieces),
+    };
+  }, [hallFloorRelY]);
+
+  useEffect(() => {
+    return () => {
+      Object.values(geos).forEach((g) => g.dispose());
+    };
+  }, [geos]);
+
+  return (
+    <group name="RoyalLuxuryCastle_Sunspire" position={[rc.x, ry, rc.z]}>
+      <mesh geometry={geos.marbleFloor} material={mats.marbleFloor} receiveShadow />
+      <mesh geometry={geos.marble} material={mats.marbleWall} castShadow={shadow} receiveShadow />
+      <mesh geometry={geos.ashlar} material={mats.ashlarWall} castShadow={shadow} receiveShadow />
+      <mesh geometry={geos.slate} material={mats.slateRoof} castShadow={shadow} />
+      <mesh geometry={geos.hallFloor} material={mats.hallTileFloor} receiveShadow />
+      <mesh geometry={geos.gold} material={mats.goldTrim} />
+      <mesh geometry={geos.velvet} material={mats.sapphireVelvet} />
+      <mesh geometry={geos.stained}>
+        <meshStandardMaterial color="#6cd8ff" emissive="#4298ff" emissiveIntensity={1.25} />
+      </mesh>
+      <mesh geometry={geos.hedge}>
+        <meshStandardMaterial color="#274721" roughness={0.92} />
+      </mesh>
+      <mesh geometry={geos.waterVeil}>
+        <meshStandardMaterial color="#8be4ff" transparent opacity={0.34} roughness={0.08} depthWrite={false} side={THREE.DoubleSide} />
+      </mesh>
+      <Sparkles count={quality === 'low' ? 14 : 36} position={[-5.2, 2.2, 0]} scale={[3.4, 2.2, 3.4]} size={3.0} speed={0.9} color="#e2f7ff" />
+    </group>
+  );
+};

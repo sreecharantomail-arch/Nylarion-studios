@@ -10,6 +10,7 @@ import {
   WATER_SURFACE_Y,
   WATERFALL_SOURCE,
 } from './forestTerrain';
+import { ROYAL_CASTLE_CENTER } from '../castles/castleLayout';
 
 interface Props {
   quality: GraphicsQuality;
@@ -195,6 +196,24 @@ export const WaterSystem: React.FC<Props> = ({ quality, paused = false }) => {
     return g;
   }, [quality]);
 
+  const fountainWaterGeo = useMemo(() => {
+    const g = new THREE.CircleGeometry(2.55, 28);
+    g.rotateX(-Math.PI / 2);
+    const pos = g.attributes.position;
+    const uv = g.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      const radial = Math.min(1, Math.hypot(pos.getX(i), pos.getZ(i)) / 2.55);
+      uv.setXY(i, 0.5, 0.5 - radial * 0.44);
+    }
+    return g;
+  }, []);
+
+  const chasmRiverGeo = useMemo(() => {
+    const g = new THREE.PlaneGeometry(46, 10.5, 20, 8);
+    g.rotateX(-Math.PI / 2);
+    return g;
+  }, []);
+
   const cascadeGeo = useMemo(() => {
     return new THREE.PlaneGeometry(4.4, 9.8, 18, 28);
   }, []);
@@ -228,8 +247,20 @@ export const WaterSystem: React.FC<Props> = ({ quality, paused = false }) => {
   );
 
   const splashRef = useRef<THREE.Group>(null);
+  const fountainWaterRef = useRef<THREE.Mesh>(null);
+  const chasmRiverRef = useRef<THREE.Mesh>(null);
 
-  useFrame((_, rawDelta) => {
+  useFrame(({ camera }, rawDelta) => {
+    if (fountainWaterRef.current) {
+      const dx = camera.position.x - 38.8;
+      const dz = camera.position.z - ROYAL_CASTLE_CENTER.z;
+      fountainWaterRef.current.visible = dx * dx + dz * dz < 85 * 85;
+    }
+    if (chasmRiverRef.current) {
+      const dx = camera.position.x;
+      const dz = camera.position.z + 93.5;
+      chasmRiverRef.current.visible = dx * dx + dz * dz < 85 * 85;
+    }
     if (paused) return;
     timeUniform.value += Math.min(rawDelta, 0.05);
   });
@@ -238,11 +269,13 @@ export const WaterSystem: React.FC<Props> = ({ quality, paused = false }) => {
     return () => {
       streamGeo.dispose();
       poolGeo.dispose();
+      fountainWaterGeo.dispose();
+      chasmRiverGeo.dispose();
       cascadeGeo.dispose();
       streamMat.dispose();
       cascadeMat.dispose();
     };
-  }, [streamGeo, poolGeo, cascadeGeo, streamMat, cascadeMat]);
+  }, [streamGeo, poolGeo, fountainWaterGeo, chasmRiverGeo, cascadeGeo, streamMat, cascadeMat]);
 
   const fordX = getTrailCenterX(-26.8);
   const fordZ = getStreamCenterZ(fordX);
@@ -258,6 +291,22 @@ export const WaterSystem: React.FC<Props> = ({ quality, paused = false }) => {
 
       {/* Winding downstream forest brook */}
       <mesh geometry={streamGeo} material={streamMat} />
+
+      {/* Royal Courtyard Fountain glistening water basin */}
+      <mesh
+        ref={fountainWaterRef}
+        geometry={fountainWaterGeo}
+        material={streamMat}
+        position={[38.8, ROYAL_CASTLE_CENTER.y + 0.62, ROYAL_CASTLE_CENTER.z]}
+      />
+
+      {/* Northern Misty Gorge Chasm river beneath the Ancient Ruined Stone Bridge */}
+      <mesh
+        ref={chasmRiverRef}
+        geometry={chasmRiverGeo}
+        material={streamMat}
+        position={[0, -1.52, -93.5]}
+      />
 
       {/* Main tumbling waterfall cascade sheet & backing foam veil */}
       <mesh

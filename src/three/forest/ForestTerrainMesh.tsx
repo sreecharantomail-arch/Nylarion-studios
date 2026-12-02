@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import type { GraphicsQuality } from '../../types/studio';
-import { sampleBiomeWeights, sampleTerrainY } from './forestTerrain';
+import { sampleBiomeWeights, sampleGroundTerrainY } from './forestTerrain';
 
 interface Props {
   quality: GraphicsQuality;
@@ -13,7 +13,7 @@ function loadRepeatingTexture(url: string, repeat: number, isColor: boolean): TH
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeat, repeat);
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 2;
   return tex;
 }
 
@@ -36,9 +36,9 @@ export const ForestTerrainMesh: React.FC<Props> = ({ quality }) => {
   }, [textures]);
 
   const geometry = useMemo(() => {
-    const segX = quality === 'low' ? 76 : quality === 'medium' ? 116 : 148;
-    const segZ = quality === 'low' ? 124 : quality === 'medium' ? 184 : 236;
-    const geo = new THREE.PlaneGeometry(114, 168, segX, segZ);
+    const segX = quality === 'low' ? 56 : quality === 'medium' ? 72 : 88;
+    const segZ = quality === 'low' ? 80 : quality === 'medium' ? 104 : 124;
+    const geo = new THREE.PlaneGeometry(184, 240, segX, segZ);
     geo.rotateX(-Math.PI / 2);
 
     const pos = geo.attributes.position;
@@ -46,9 +46,9 @@ export const ForestTerrainMesh: React.FC<Props> = ({ quality }) => {
 
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
-      const z = pos.getZ(i) - 36; // Span Z from +48 down to -120
+      const z = pos.getZ(i) - 48; // Span X in [-92,+92], Z in [-168,+72]
       pos.setZ(i, z);
-      const y = sampleTerrainY(x, z);
+      const y = sampleGroundTerrainY(x, z);
       pos.setY(i, y);
 
       const w = sampleBiomeWeights(x, z);
@@ -71,7 +71,7 @@ export const ForestTerrainMesh: React.FC<Props> = ({ quality }) => {
       normalScale: new THREE.Vector2(1.35, 1.35),
       roughness: 0.92,
       metalness: 0.02,
-      envMapIntensity: 0.45,
+      envMapIntensity: 0.0,
     });
 
     mat.customProgramCacheKey = () => 'nylarion-forest-splat-v2';
@@ -111,20 +111,9 @@ export const ForestTerrainMesh: React.FC<Props> = ({ quality }) => {
         .replace(
           '#include <map_fragment>',
           `#include <map_fragment>
-           // Anti-tiling dual-scale splat UVs across the forest floor
-           vec2 uvMacro = vWorldXZ * 0.075 + vec2(0.17, 0.31);
            vec2 uvDetail = vWorldXZ * 0.22;
-           vec3 groundCol = mix(
-             texture2D(uGroundDiff, uvDetail).rgb,
-             texture2D(uGroundDiff, uvMacro * 1.4).rgb,
-             0.42
-           );
-           vec3 trailCol = mix(
-             texture2D(uTrailDiff, uvDetail * 0.95).rgb,
-             texture2D(uTrailDiff, uvMacro * 1.6).rgb,
-             0.38
-           );
-           vec3 rockCol = texture2D(uRocksDiff, uvDetail * 0.65).rgb;
+           float macroMod = 0.88 + 0.14 * sin(vWorldXZ.x * 0.08 + vWorldXZ.y * 0.06);
+           vec3 groundCol = texture2D(uGroundDiff, uvDetail).rgb * macroMod;
 
            // Rich mossy emerald woodland floor woven with dappled pine needles & fallen leaves
            float mossWave = sin(vWorldXZ.x * 0.21 + vWorldXZ.y * 0.16) * cos(vWorldXZ.y * 0.18 - vWorldXZ.x * 0.12);
@@ -134,21 +123,27 @@ export const ForestTerrainMesh: React.FC<Props> = ({ quality }) => {
            diffuseColor.rgb = mix(dampFloor, mossCarpet, mossPatch * 0.72);
 
            // Vibrant sunlit alpine meadow clover & grass carpet in Area 4 (Flower Valley)
-           float wMeadow = clamp(vBiome.y * 0.90, 0.0, 0.94);
-           vec3 meadowTint = mix(groundCol * vec3(0.30, 0.62, 0.24), diffuseColor.rgb * vec3(0.66, 0.90, 0.44), 0.28);
-           diffuseColor.rgb = mix(diffuseColor.rgb, meadowTint, wMeadow);
+           if (vBiome.y > 0.01) {
+             float wMeadow = clamp(vBiome.y * 0.90, 0.0, 0.94);
+             vec3 meadowTint = mix(groundCol * vec3(0.30, 0.62, 0.24), diffuseColor.rgb * vec3(0.66, 0.90, 0.44), 0.28);
+             diffuseColor.rgb = mix(diffuseColor.rgb, meadowTint, wMeadow);
+           }
 
-           // Damp forest earth path with natural grassy verges
+           // Damp forest earth path with natural grassy verges (only sampled near trails/banks)
            float wTrail = clamp(vBiome.x * 0.86, 0.0, 0.90);
-           diffuseColor.rgb = mix(diffuseColor.rgb, trailCol * vec3(0.54, 0.47, 0.40), wTrail);
+           float wWet = clamp(vBiome.z, 0.0, 1.0);
+           if (wTrail > 0.01 || wWet > 0.01) {
+             vec3 trailCol = texture2D(uTrailDiff, uvDetail * 0.95).rgb * macroMod;
+             diffuseColor.rgb = mix(diffuseColor.rgb, trailCol * vec3(0.54, 0.47, 0.40), wTrail);
+             diffuseColor.rgb = mix(diffuseColor.rgb, trailCol * vec3(0.36, 0.35, 0.33), wWet * 0.62);
+           }
 
            // Rocky stone transitions on steep ridges & canyon banks
-           float cliffMask = smoothstep(2.2, 5.2, vWorldY) * (1.0 - wTrail);
-           diffuseColor.rgb = mix(diffuseColor.rgb, rockCol * vec3(0.58, 0.60, 0.56), clamp(cliffMask, 0.0, 0.66));
-
-           // Subtle wet pebbles & dark damp bank strictly along water shoreline
-           float wWet = clamp(vBiome.z, 0.0, 1.0);
-           diffuseColor.rgb = mix(diffuseColor.rgb, trailCol * vec3(0.36, 0.35, 0.33), wWet * 0.62);`
+           if (vWorldY > 2.2 && wTrail < 0.98) {
+             vec3 rockCol = texture2D(uRocksDiff, uvDetail * 0.65).rgb;
+             float cliffMask = smoothstep(2.2, 5.2, vWorldY) * (1.0 - wTrail);
+             diffuseColor.rgb = mix(diffuseColor.rgb, rockCol * vec3(0.58, 0.60, 0.56), clamp(cliffMask, 0.0, 0.66));
+           }`
         )
         .replace(
           '#include <roughnessmap_fragment>',

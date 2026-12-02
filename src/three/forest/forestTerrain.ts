@@ -1,4 +1,15 @@
 import type { ChapterId, GraphicsQuality } from '../../types/studio';
+import {
+  ANCIENT_BRIDGE_Z_MAX,
+  ANCIENT_BRIDGE_Z_MIN,
+  ANCIENT_CASTLE_CENTER,
+  ROYAL_CASTLE_CENTER,
+  ROYAL_CAUSEWAY_Z,
+  generateCastleObstacles,
+  isOnAncientBridge,
+  sampleBridgeDeckY,
+  sampleCastleTerrainMasks,
+} from '../castles/castleLayout';
 
 export type ForestAssetId =
   | 'pine_hero_01'
@@ -51,7 +62,7 @@ export interface ObstacleCircle {
   kind?: ObstacleKind;
 }
 
-export const WORLD_BOUNDS = { minX: -40, maxX: 40, minZ: -93, maxZ: 38 };
+export const WORLD_BOUNDS = { minX: -72, maxX: 72, minZ: -144, maxZ: 46 };
 
 export const WATER_POOL_CENTER = { x: -9.5, z: -26.5 };
 export const WATER_SURFACE_Y = -0.64;
@@ -130,10 +141,11 @@ export function sampleWaterCarve(x: number, z: number): { inWater: boolean; carv
   };
 }
 
-/** Continuous multi-biome forest heightfield across all 5 connected areas. */
-export function sampleTerrainY(x: number, z: number): number {
+/** Underlying ground mesh heightfield (carves the deep northern misty chasm below the stone arch bridge). */
+export function sampleGroundTerrainY(x: number, z: number): number {
   const tx = getTrailCenterX(z);
   const distTrail = Math.abs(x - tx);
+  const castle = sampleCastleTerrainMasks(x, z);
 
   // Trail corridor stays smoothly graded for believable hoof footing while flanking banks rise organically
   const trailFlatten = smoothstep(2.2, 8.2, distTrail);
@@ -146,9 +158,11 @@ export function sampleTerrainY(x: number, z: number): number {
     Math.sin(x * 0.16 + z * 0.11) * 0.28 +
     Math.cos(x * 0.27 - z * 0.19) * 0.12;
 
-  // Enclosing forested valley flanks & back mountain amphitheater eliminating empty flat horizons
-  const valleyRise = trailFlatten * (Math.pow(clamp((distTrail - 4.2) / 22.0, 0, 1.5), 1.38) * 6.8);
-  const backAmphitheater = smoothstep(-74.0, -108.0, z) * (4.5 + Math.sin(x * 0.14) * 1.4);
+  // Enclosing forested valley flanks & back mountain amphitheater pushed behind Forgotten Citadel
+  const clearFlatMask = clamp(Math.max(castle.royalPlateau, castle.royalRoad, castle.ancientPlateau), 0, 1);
+  const valleyRise =
+    trailFlatten * (1.0 - clearFlatMask) * (Math.pow(clamp((distTrail - 4.2) / 22.0, 0, 1.5), 1.38) * 6.8);
+  const backAmphitheater = smoothstep(-134.0, -164.0, z) * (6.2 + Math.sin(x * 0.14) * 1.6);
 
   // Steep west cliff massif backing Waterfall Sanctuary ONLY behind dark stone gorge cliff (x < -12.0)
   const wfWest = 1.0 - smoothstep(-21.5, -12.0, x);
@@ -159,8 +173,8 @@ export function sampleTerrainY(x: number, z: number): number {
   const meadowMask = smoothstep(-66.0, -56.0, z) * (1.0 - smoothstep(-46.0, -37.0, z));
   const meadowLeveling = 1.0 - meadowMask * 0.48;
 
-  // Area 5 Legendary Ridge rising softly up to the Sanctuary Courtyard
-  const citadelPlateau = smoothstep(-62.0, -82.0, z) * 1.55;
+  // Area 5 Legendary Ridge rising softly up to the Sanctuary Approach & Ruined Bridge (-88)
+  const citadelPlateau = smoothstep(-62.0, -86.0, z) * 1.58;
 
   let h =
     macroRoll * (0.28 + 0.72 * trailFlatten) * meadowLeveling +
@@ -179,7 +193,27 @@ export function sampleTerrainY(x: number, z: number): number {
     h = Math.max(h, WATER_SURFACE_Y + 0.16);
   }
 
+  // Smooth East Royal Causeway ramp (connects Flower Valley x~3, y~0.15 up to Royal Terrace y=2.65)
+  const roadT = clamp((x - 3.0) / 23.2, 0.0, 1.0);
+  const roadTargetY = 0.15 + roadT * roadT * (3.0 - 2.0 * roadT) * (ROYAL_CASTLE_CENTER.y - 0.15);
+  h = h * (1.0 - castle.royalRoad) + roadTargetY * castle.royalRoad;
+
+  // Level Royal Luxury Castle Promenade Terrace & Courtyard (X in [26..66], Z in [-61..-31])
+  h = h * (1.0 - castle.royalPlateau) + ROYAL_CASTLE_CENTER.y * castle.royalPlateau;
+
+  // Level Forgotten Citadel Courtyard Plateau (Z <= -99) & carve Misty Gorge Chasm (-98.5..-88.5)
+  h = h * (1.0 - castle.ancientPlateau) + ANCIENT_CASTLE_CENTER.y * castle.ancientPlateau;
+  h -= castle.ancientGorge * 4.35;
+
   return h;
+}
+
+/** Continuous multi-biome heightfield including walkable stone bridge deck over the Northern Gorge. */
+export function sampleTerrainY(x: number, z: number): number {
+  if (isOnAncientBridge(x, z)) {
+    return sampleBridgeDeckY(z);
+  }
+  return sampleGroundTerrainY(x, z);
 }
 
 /** Finite-difference surface slope normal for terrain-conformed horse pitch & roll. */
@@ -213,15 +247,29 @@ export function sampleBiomeWeights(x: number, z: number): {
 } {
   const tx = getTrailCenterX(z);
   const distTrail = Math.abs(x - tx);
-  const trail = 1.0 - smoothstep(1.6, 4.4, distTrail);
+  const castle = sampleCastleTerrainMasks(x, z);
+  const inMainNS = z >= -89.5;
+  const trail = clamp(
+    Math.max(inMainNS ? 1.0 - smoothstep(1.6, 4.4, distTrail) : 0.0, castle.royalRoad * 0.92, castle.northRoad * 0.9),
+    0.0,
+    1.0
+  );
 
   // Flower Valley open clearing (Area 4)
   const meadowZ = smoothstep(-66.0, -56.0, z) * (1.0 - smoothstep(-44.0, -35.0, z));
   const meadowR = 1.0 - smoothstep(6.0, 22.0, distTrail);
-  const meadow = meadowZ * meadowR;
+  const meadow = meadowZ * meadowR * (1.0 - castle.royalPlateau);
 
   const { wetness } = sampleWaterCarve(x, z);
-  const ruinsMoss = smoothstep(-24.0, -4.0, z) * (1.0 - smoothstep(6.0, 18.0, z)) * 0.65;
+  const ruinsMoss = clamp(
+    Math.max(
+      smoothstep(-24.0, -4.0, z) * (1.0 - smoothstep(6.0, 18.0, z)) * 0.65,
+      castle.ancientPlateau * 0.85,
+      castle.royalPlateau * 0.35
+    ),
+    0.0,
+    1.0
+  );
 
   return { trail, meadow, wetness, ruinsMoss };
 }
@@ -263,10 +311,22 @@ export function generateForestLayout(quality: GraphicsQuality): ForestLayout {
     ancient_ruins_02: [],
     ancient_ruins_03: [],
   };
-  const obstacles: ObstacleCircle[] = [];
+  const obstacles: ObstacleCircle[] = [...generateCastleObstacles()];
   const wildflowers: ForestLayout['wildflowers'] = [];
 
   const qScale = quality === 'low' ? 0.45 : quality === 'medium' ? 0.72 : 1.05;
+
+  const isProtectedOpenWorldZone = (x: number, z: number): boolean => {
+    // East Royal Causeway corridor (Flower Valley -> Royal Gatehouse)
+    if (x > 1.5 && x < 27.0 && Math.abs(z - ROYAL_CAUSEWAY_Z) < 7.0) return true;
+    // Royal Luxury Castle Terrace & Courtyard footprint
+    if (x >= 19.5 && x <= 74.0 && z >= -66.5 && z <= -25.5) return true;
+    // Northern Bridge & Gorge Chasm corridor
+    if (Math.abs(x) < 6.8 && z <= -64.0 && z >= ANCIENT_BRIDGE_Z_MIN - 2.0) return true;
+    // Ancient Forgotten Citadel Courtyard & Keep Ramparts
+    if (Math.abs(x) < 28.5 && z < ANCIENT_BRIDGE_Z_MIN && z >= ANCIENT_CASTLE_CENTER.z - 26.0) return true;
+    return false;
+  };
 
   const tooCloseObstacle = (x: number, z: number, minGap: number): boolean => {
     for (let i = 0; i < obstacles.length; i++) {
@@ -281,13 +341,15 @@ export function generateForestLayout(quality: GraphicsQuality): ForestLayout {
     Math.abs(sampleTerrainY(x + 0.9, z) - sampleTerrainY(x - 0.9, z)) > 0.52 ||
     Math.abs(sampleTerrainY(x, z + 0.9) - sampleTerrainY(x, z - 0.9)) > 0.52;
 
-  // Prevent foliage/saplings from spawning inside or immediately blocking Chapter 1..5 camera lenses
+  // Prevent foliage/saplings from spawning inside or immediately blocking Chapter 1..7 camera lenses
   const camKeepoutZones: Array<[number, number, number]> = [
     [3.9, 31.4, 3.8], // Ch.1 camera
     [getTrailCenterX(4) - 4.2, 9.8, 2.8], // Ch.2 camera
     [getTrailCenterX(-26) + 5.95, -20.2, 2.8], // Ch.3 camera
     [getTrailCenterX(-51) + 4.2, -44.8, 2.8], // Ch.4 camera
     [getTrailCenterX(-64) + 1.5, -56.4, 2.8], // Ch.5 camera
+    [16.5, -43.6, 6.2], // Ch.6 Royal Citadel camera corridor
+    [3.2, -79.7, 4.8], // Ch.7 Forgotten Keep camera corridor
   ];
   const nearChapterCamera = (x: number, z: number): boolean => {
     if (x > -1.0 && x < 5.5 && z > 27.6 && z < 33.8) return true;
@@ -356,7 +418,7 @@ export function generateForestLayout(quality: GraphicsQuality): ForestLayout {
   pushGroundAsset('ancient_ruins_03', 9.4, -69.5, 0.94, -0.55, 0.75, 3.2, undefined, 6.8, 'ruin');
   pushGroundAsset('ancient_ruins_02', -10.5, -79.5, 0.98, 1.05, 0.75, 3.0, undefined, 5.2, 'ruin');
   pushGroundAsset('ancient_ruins_01', 10.5, -80.5, 0.95, -1.15, 0.75, 3.2, undefined, 6.5, 'ruin');
-  pushGroundAsset('ancient_ruins_03', 0.0, -89.5, 1.08, 0.0, 0.8, 3.6, undefined, 7.8, 'ruin');
+  pushGroundAsset('ancient_ruins_03', -11.2, -87.5, 1.02, 0.42, 0.78, 3.4, undefined, 7.6, 'ruin');
 
   // 3. FLOWER VALLEY JACARANDA & BLOOMING TREES (Area 4 sunlit meadow border)
   const jacarandaSpots: Array<[number, number, number]> = [
@@ -382,7 +444,7 @@ export function generateForestLayout(quality: GraphicsQuality): ForestLayout {
     const inFlowerClearing = z < -39 && z > -64;
     const minDist = inFlowerClearing ? 8.2 : 3.8;
     const x = tx + side * (minDist + Math.pow(rng(), 0.78) * 16.0);
-    if (sampleWaterCarve(x, z).inWater || nearChapterCamera(x, z) || tooCloseObstacle(x, z, 2.2)) continue;
+    if (sampleWaterCarve(x, z).inWater || nearChapterCamera(x, z) || isProtectedOpenWorldZone(x, z) || tooCloseObstacle(x, z, 2.2)) continue;
     const id: ForestAssetId = i % 2 === 0 ? 'woodland_tree' : 'island_tree';
     const scale = 1.35 + rng() * 0.68;
     pushGroundAsset(id, x, z, scale, rng() * Math.PI * 2, 0.22, 0.9 * scale);
@@ -406,7 +468,7 @@ export function generateForestLayout(quality: GraphicsQuality): ForestLayout {
     if (x > -16 && x < -2.5 && z > -33 && z < -19) continue;
     // Keep Legendary Trail sanctuary ruins approach open down the center avenue
     if (z < -62 && z > -93 && Math.abs(x - tx) < 7.2) continue;
-    if (sampleWaterCarve(x, z).inWater || nearChapterCamera(x, z)) continue;
+    if (sampleWaterCarve(x, z).inWater || nearChapterCamera(x, z) || isProtectedOpenWorldZone(x, z)) continue;
     if (tooCloseObstacle(x, z, 2.15)) continue;
 
     const pick = placed % 3;
@@ -417,15 +479,23 @@ export function generateForestLayout(quality: GraphicsQuality): ForestLayout {
     placed++;
   }
 
-  // Closing horizon ring of towering conifers behind Area 5 ruins & flanking hills (no open empty skyline!)
-  const horizonTrees = Math.round(32 * qScale);
+  // Closing horizon ring of towering conifers behind Forgotten Citadel & framing Royal Castle perimeter
+  const horizonTrees = Math.round(38 * qScale);
   for (let i = 0; i < horizonTrees; i++) {
-    const z = -84 - rng() * 22;
-    const x = -34 + (i / Math.max(1, horizonTrees - 1)) * 68 + (rng() - 0.5) * 3.0;
-    if (Math.abs(x) < 4.5 && z > -92) continue;
+    const z = -139 - rng() * 18;
+    const x = -54 + (i / Math.max(1, horizonTrees - 1)) * 108 + (rng() - 0.5) * 3.0;
     if (tooCloseObstacle(x, z, 2.0)) continue;
     const id: ForestAssetId = i % 2 === 0 ? 'pine_hero_01' : 'fir_hero_01';
     pushGroundAsset(id, x, z, 0.95 + rng() * 0.35, rng() * Math.PI * 2, 0.4, 1.0);
+  }
+  const citadelFlankCount = Math.round(34 * qScale);
+  for (let i = 0; i < citadelFlankCount; i++) {
+    const isRoyalFlank = i % 2 === 0;
+    const rx = isRoyalFlank ? 72.5 + rng() * 11.0 : (rng() > 0.5 ? 1 : -1) * (31.0 + rng() * 16.0);
+    const rz = isRoyalFlank ? -68.0 + rng() * 44.0 : -140.0 + rng() * 44.0;
+    if (isProtectedOpenWorldZone(rx, rz) || tooCloseObstacle(rx, rz, 2.1)) continue;
+    const id: ForestAssetId = i % 3 === 0 ? 'fir_hero_01' : 'pine_hero_01';
+    pushGroundAsset(id, rx, rz, 0.88 + rng() * 0.36, rng() * Math.PI * 2, 0.36, 0.95);
   }
 
   // 6. FULL POLY HAVEN YOUNG PINES & FIRS (3.5-4.8m mid-story tree depth along trail flanks)
@@ -437,7 +507,7 @@ export function generateForestLayout(quality: GraphicsQuality): ForestLayout {
     const minClear = z < -41 && z > -90 ? 7.2 : 3.2;
     const side = i % 2 === 0 ? 1 : -1;
     const x = tx + side * (minClear + Math.pow(rng(), 0.7) * 16.5);
-    if (sampleWaterCarve(x, z).inWater || nearChapterCamera(x, z) || tooCloseObstacle(x, z, 1.1)) continue;
+    if (sampleWaterCarve(x, z).inWater || nearChapterCamera(x, z) || isProtectedOpenWorldZone(x, z) || tooCloseObstacle(x, z, 1.1)) continue;
     const id: ForestAssetId = i % 2 === 0 ? 'pine_sapling' : 'fir_sapling';
     const scale = 0.82 + rng() * 0.48;
     pushGroundAsset(id, x, z, scale, rng() * Math.PI * 2, 0.14, 0.5 * scale);
@@ -476,7 +546,7 @@ export function generateForestLayout(quality: GraphicsQuality): ForestLayout {
     const tx = getTrailCenterX(z);
     const side = i % 2 === 0 ? -1 : 1;
     const x = tx + side * (2.7 + rng() * 16.0);
-    if (sampleWaterCarve(x, z).inWater || isSteepSlope(x, z) || (x < -8.0 && z > -37 && z < -16) || tooCloseObstacle(x, z, 0.95)) continue;
+    if (sampleWaterCarve(x, z).inWater || isSteepSlope(x, z) || isProtectedOpenWorldZone(x, z) || (x < -8.0 && z > -37 && z < -16) || tooCloseObstacle(x, z, 0.95)) continue;
     const rRoll = rng();
     const id: ForestAssetId =
       rRoll < 0.45 ? 'moss_rock_01' : rRoll < 0.75 ? 'moss_rock_02' : 'boulder_granite';
@@ -506,7 +576,7 @@ export function generateForestLayout(quality: GraphicsQuality): ForestLayout {
     const tx = getTrailCenterX(z);
     const side = i % 2 === 0 ? 1 : -1;
     const x = tx + side * (3.6 + rng() * 13.0);
-    if (sampleWaterCarve(x, z).inWater || isSteepSlope(x, z) || tooCloseObstacle(x, z, 1.4)) continue;
+    if (sampleWaterCarve(x, z).inWater || isSteepSlope(x, z) || isProtectedOpenWorldZone(x, z) || tooCloseObstacle(x, z, 1.4)) continue;
     const r = rng();
     const id: ForestAssetId = r < 0.36 ? 'fallen_log' : r < 0.72 ? 'dead_log_pine' : 'tree_roots';
     pushGroundAsset(id, x, z, 0.95 + rng() * 0.45, rng() * Math.PI * 2, 0.18, 0.95, 0.68, 0.9, 'log');
@@ -532,7 +602,7 @@ export function generateForestLayout(quality: GraphicsQuality): ForestLayout {
     const minOff = inFlowerZone ? 5.2 : 2.65;
     const side = rng() > 0.5 ? 1 : -1;
     const x = tx + side * (minOff + Math.pow(rng(), 0.75) * 15.0);
-    if (sampleWaterCarve(x, z).inWater || nearChapterCamera(x, z) || tooCloseObstacle(x, z, 1.2)) continue;
+    if (sampleWaterCarve(x, z).inWater || nearChapterCamera(x, z) || isProtectedOpenWorldZone(x, z) || tooCloseObstacle(x, z, 1.2)) continue;
     pushGroundAsset('shrub_woodland', x, z, 0.75 + rng() * 0.52, rng() * Math.PI * 2, 0.12);
   }
 
@@ -545,7 +615,7 @@ export function generateForestLayout(quality: GraphicsQuality): ForestLayout {
     const minOff = z < -37 && z > -65 ? 2.0 : 2.55;
     const side = rng() > 0.5 ? 1 : -1;
     const x = tx + side * (minOff + Math.pow(rng(), 0.86) * 14.5);
-    if (sampleWaterCarve(x, z).inWater || nearChapterCamera(x, z)) continue;
+    if (sampleWaterCarve(x, z).inWater || nearChapterCamera(x, z) || isProtectedOpenWorldZone(x, z)) continue;
     pushGroundAsset('shrub_flower', x, z, 0.92 + rng() * 0.45, rng() * Math.PI * 2, 0.08);
   }
 
@@ -556,7 +626,7 @@ export function generateForestLayout(quality: GraphicsQuality): ForestLayout {
     const tx = getTrailCenterX(z);
     const side = rng() > 0.5 ? 1 : -1;
     const x = tx + side * (1.95 + Math.pow(rng(), 0.85) * 13.0);
-    if (sampleWaterCarve(x, z).inWater || nearChapterCamera(x, z)) continue;
+    if (sampleWaterCarve(x, z).inWater || nearChapterCamera(x, z) || isProtectedOpenWorldZone(x, z)) continue;
     const id: ForestAssetId = i % 2 === 0 ? 'fern_cluster_01' : 'fern_cluster_02';
     pushGroundAsset(id, x, z, 0.94 + rng() * 0.52, rng() * Math.PI * 2, 0.08);
   }
@@ -570,7 +640,7 @@ export function generateForestLayout(quality: GraphicsQuality): ForestLayout {
     const side = rng() > 0.5 ? 1 : -1;
     const minOff = inFlowerZone ? 1.80 : 1.90;
     const x = tx + side * (minOff + Math.pow(rng(), 0.92) * 12.5);
-    if (sampleWaterCarve(x, z).inWater || nearChapterCamera(x, z)) continue;
+    if (sampleWaterCarve(x, z).inWater || nearChapterCamera(x, z) || isProtectedOpenWorldZone(x, z)) continue;
     const id: ForestAssetId = inFlowerZone || rng() < 0.44 ? 'grass_tuft_meadow' : 'grass_tuft_forest';
     pushGroundAsset(id, x, z, 0.92 + rng() * 0.52, rng() * Math.PI * 2, 0.08);
   }
@@ -590,8 +660,8 @@ export function steerForestHorseTarget(
   let targetX = goalX;
   let targetZ = goalZ;
 
-  // For long transitions along Z, pull intermediate waypoint toward winding forest trail centerline
-  if (totalDist > 7.5) {
+  // For long transitions along Z in main central forest, pull intermediate waypoint toward winding trail centerline
+  if (totalDist > 7.5 && Math.abs(goalX) < 12.0 && Math.abs(curX) < 16.0) {
     const dirSign = goalZ < curZ ? -1 : 1;
     const stepZ = curZ + dirSign * Math.min(totalDist * 0.55, 6.5);
     const trailX = getTrailCenterX(stepZ);
@@ -721,12 +791,21 @@ export function clampCameraAntiClip(
   return [outX, outY, outZ];
 }
 
-/** Resolve active forest zone label smoothly from player Z position. */
-export function getAreaInfoAtZ(z: number): { chapterId: ChapterId; name: string } {
+/** Resolve active realm zone label smoothly from player XZ position across forest & castles. */
+export function getAreaInfoAtPosition(x: number, z: number): { chapterId: ChapterId; name: string } {
+  if (x >= 20 && z >= -68 && z <= -24) return { chapterId: 6, name: 'Sunspire Palace' };
+  if (x >= 4 && z >= -52 && z <= -40) return { chapterId: 6, name: 'Royal Causeway' };
+  if (z < ANCIENT_BRIDGE_Z_MIN) return { chapterId: 7, name: 'Forgotten Citadel' };
+  if (z <= ANCIENT_BRIDGE_Z_MAX) return { chapterId: 7, name: 'Ruined Chasm Bridge' };
   if (z >= 14) return { chapterId: 1, name: 'Forest Entrance' };
   if (z >= -12) return { chapterId: 2, name: 'Ancient Forest' };
   if (z >= -37) return { chapterId: 3, name: 'Waterfall Sanctuary' };
   if (z >= -61) return { chapterId: 4, name: 'Flower Valley' };
   return { chapterId: 5, name: 'Legendary Trail' };
+}
+
+/** Backwards-compatible Z-only lookup wrapper. */
+export function getAreaInfoAtZ(z: number): { chapterId: ChapterId; name: string } {
+  return getAreaInfoAtPosition(0, z);
 }
 

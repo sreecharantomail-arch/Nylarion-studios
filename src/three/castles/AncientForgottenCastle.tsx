@@ -1,0 +1,120 @@
+import React, { useEffect, useMemo, useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
+import { Sparkles } from '@react-three/drei';
+import * as THREE from 'three';
+import type { GraphicsQuality } from '../../types/studio';
+import {
+  ANCIENT_BRIDGE_Z_MAX,
+  ANCIENT_BRIDGE_Z_MIN,
+  ANCIENT_CASTLE_CENTER,
+  sampleBridgeDeckY,
+} from './castleLayout';
+import { mergeStaticPieces, type CastlePbrMaterialSet, type StaticPieceSpec } from './CastlePbrMaterials';
+
+interface Props {
+  quality: GraphicsQuality;
+  paused?: boolean;
+  mats: CastlePbrMaterialSet;
+}
+
+const BRIDGE_SEGMENTS = 10;
+
+export const AncientForgottenCastle: React.FC<Props> = ({ quality, paused = false, mats }) => {
+  const ac = ANCIENT_CASTLE_CENTER;
+  const relicRef = useRef<THREE.Mesh>(null);
+  const shadow = quality !== 'low';
+
+  const geos = useMemo(() => {
+    const mossPieces: StaticPieceSpec[] = [];
+    const ashlarPieces: StaticPieceSpec[] = [];
+    const redBrickPieces: StaticPieceSpec[] = [];
+    const ivyPieces: StaticPieceSpec[] = [];
+
+    // 1. Ruined Stone Arch Bridge spanning Z in [-98.5 .. -88.5]
+    const stepZ = (ANCIENT_BRIDGE_Z_MAX - ANCIENT_BRIDGE_Z_MIN) / BRIDGE_SEGMENTS;
+    for (let i = 0; i < BRIDGE_SEGMENTS; i++) {
+      const z0 = ANCIENT_BRIDGE_Z_MIN + (i + 0.5) * stepZ;
+      const yDeck = sampleBridgeDeckY(z0);
+      const brokenLeft = i === 3 || i === 7;
+      const brokenRight = i === 5 || i === 8;
+      mossPieces.push({
+        geometry: new THREE.BoxGeometry(5.5, 0.48, stepZ + 0.16),
+        pos: [0, yDeck - 0.24, z0],
+      });
+      ashlarPieces.push(
+        {
+          geometry: new THREE.BoxGeometry(0.42, brokenLeft ? 0.48 : 1.12, stepZ * 0.92),
+          pos: [-2.62, yDeck + (brokenLeft ? 0.24 : 0.56), z0],
+        },
+        {
+          geometry: new THREE.BoxGeometry(0.42, brokenRight ? 0.52 : 1.12, stepZ * 0.92),
+          pos: [2.62, yDeck + (brokenRight ? 0.28 : 0.56), z0],
+        }
+      );
+    }
+
+    for (const pzOff of [-4.2, 0.0, 4.2]) {
+      redBrickPieces.push({ geometry: new THREE.BoxGeometry(5.1, 4.6, 1.35), pos: [0, -0.85, -93.5 + pzOff] });
+    }
+    for (const sideX of [-2.82, 2.82]) {
+      ivyPieces.push({
+        geometry: new THREE.PlaneGeometry(7.6, 1.4),
+        pos: [sideX, 0.85, -93.5],
+        rot: [0, sideX > 0 ? Math.PI * 0.5 : -Math.PI * 0.5, 0],
+      });
+    }
+
+    // 2. Overgrown Citadel Courtyard Slabs (world space offset ac)
+    mossPieces.push({ geometry: new THREE.PlaneGeometry(42.0, 34.0), pos: [ac.x, ac.y - 0.02, ac.z], rot: [-Math.PI / 2, 0, 0] });
+    redBrickPieces.push({ geometry: new THREE.PlaneGeometry(6.2, 29.0), pos: [ac.x, ac.y + 0.01, ac.z - 1.5], rot: [-Math.PI / 2, 0, 0] });
+
+    // 3. Mysterious Crypt Vault Ribs (set back into northern sanctum alcove)
+    for (const rz of [-4.5, 0.0, 4.5]) {
+      const zW = ac.z - 15.0 + rz;
+      redBrickPieces.push(
+        { geometry: new THREE.BoxGeometry(1.35, 7.2, 1.35), pos: [ac.x - 5.2, ac.y + 3.6, zW] },
+        { geometry: new THREE.BoxGeometry(1.35, 7.2, 1.35), pos: [ac.x + 5.2, ac.y + 3.6, zW] }
+      );
+      if (rz !== 0) {
+        mossPieces.push({ geometry: new THREE.BoxGeometry(11.6, 1.15, 1.25), pos: [ac.x, ac.y + 7.45, zW] });
+      }
+    }
+
+    return {
+      moss: mergeStaticPieces(mossPieces),
+      ashlar: mergeStaticPieces(ashlarPieces),
+      redBrick: mergeStaticPieces(redBrickPieces),
+      ivy: mergeStaticPieces(ivyPieces),
+    };
+  }, [ac.x, ac.y, ac.z]);
+
+  useEffect(() => {
+    return () => {
+      Object.values(geos).forEach((g) => g.dispose());
+    };
+  }, [geos]);
+
+  useFrame((state) => {
+    if (paused || !relicRef.current) return;
+    const t = state.clock.elapsedTime;
+    relicRef.current.rotation.y = t * 0.65;
+    relicRef.current.position.y = ac.y + 2.15 + Math.sin(t * 1.8) * 0.14;
+  });
+
+  return (
+    <group name="AncientForgottenCastle_MistKeep">
+      <mesh geometry={geos.moss} material={mats.ancientBrickMoss} castShadow={shadow} receiveShadow />
+      <mesh geometry={geos.ashlar} material={mats.ashlarWall} castShadow={shadow} />
+      <mesh geometry={geos.redBrick} material={mats.ancientBrickRed} castShadow={shadow} receiveShadow />
+      <mesh geometry={geos.ivy} material={mats.ivyDrape} />
+
+      <Sparkles count={quality === 'low' ? 18 : 42} position={[0, -0.35, -93.5]} scale={[18, 2.4, 8]} size={4.0} speed={0.42} color="#a8e2ff" opacity={0.55} />
+      <Sparkles count={quality === 'low' ? 16 : 40} position={[ac.x, ac.y + 2.0, ac.z - 11.0]} scale={[10, 4.2, 9]} size={3.4} speed={0.55} color="#5ee7ff" opacity={0.78} />
+
+      <mesh ref={relicRef} position={[ac.x, ac.y + 2.15, ac.z - 11.8]}>
+        <octahedronGeometry args={[0.42, 0]} />
+        <meshStandardMaterial color="#7af0ff" emissive="#22b8f5" emissiveIntensity={1.65} roughness={0.14} metalness={0.5} />
+      </mesh>
+    </group>
+  );
+};

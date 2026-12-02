@@ -4,7 +4,6 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { sampleTerrainY, type HorseGait } from './chapters/chapterConfigs';
 import {
-  getTrailCenterX,
   resolveHorseCollision,
   sampleTerrainSlope,
   steerForestHorseTarget,
@@ -90,6 +89,8 @@ export const RiggedWhiteHorse: React.FC<Props> = ({
 }) => {
   const groupRef = useRef<THREE.Group>(null);
   const mixerRef = useRef<THREE.AnimationMixer | null>(null);
+  const tailTipBoneRef = useRef<THREE.Bone | null>(null);
+  const headBoneRef = useRef<THREE.Bone | null>(null);
   const actionsRef = useRef<Record<string, THREE.AnimationAction>>({});
   const currentClipRef = useRef<string>('Idle');
   const hoofTimerRef = useRef(0);
@@ -122,19 +123,47 @@ export const RiggedWhiteHorse: React.FC<Props> = ({
           if (mesh.isMesh) {
             mesh.castShadow = true;
             mesh.receiveShadow = true;
-            if (source === 'preview') {
-              // Enhance preview GLB material for luminous pearlescent coat + metallic gold accents
-              mesh.material = new THREE.MeshStandardMaterial({
-                vertexColors: true,
-                roughness: 0.34,
-                metalness: 0.28,
-                envMapIntensity: 1.25,
-                side: THREE.DoubleSide,
-              });
+            const oldMat = mesh.material as THREE.MeshStandardMaterial;
+            if (source === 'preview' && oldMat) {
+              const matName = (oldMat.name || '').toLowerCase();
+              const isEye = matName.includes('eye') || (mesh.name || '').toLowerCase().includes('eye');
+              if (isEye) {
+                mesh.material = new THREE.MeshStandardMaterial({
+                  vertexColors: true,
+                  roughness: 0.04,
+                  metalness: 0.12,
+                  envMapIntensity: 1.9,
+                });
+              } else if (oldMat.map) {
+                mesh.material = new THREE.MeshStandardMaterial({
+                  map: oldMat.map,
+                  normalMap: oldMat.normalMap,
+                  normalScale: new THREE.Vector2(1.18, 1.18),
+                  roughnessMap: oldMat.roughnessMap,
+                  metalnessMap: oldMat.metalnessMap,
+                  aoMap: oldMat.aoMap,
+                  aoMapIntensity: 0.72,
+                  roughness: 1.0,
+                  metalness: 1.0,
+                  envMapIntensity: 1.25,
+                  side: THREE.DoubleSide,
+                });
+              } else {
+                mesh.material = new THREE.MeshStandardMaterial({
+                  vertexColors: true,
+                  roughness: 0.36,
+                  metalness: 0.24,
+                  envMapIntensity: 1.25,
+                  side: THREE.DoubleSide,
+                });
+              }
             }
           }
           if ((obj as THREE.Bone).isBone) {
             bonesCount += 1;
+            const bone = obj as THREE.Bone;
+            if (bone.name === 'TailTip') tailTipBoneRef.current = bone;
+            if (bone.name === 'Head') headBoneRef.current = bone;
           }
         });
 
@@ -226,6 +255,27 @@ export const RiggedWhiteHorse: React.FC<Props> = ({
       switchClip(gait);
     }
   }, [gait, mode]);
+
+  // Synchronously pre-align horse position when jumping between distant realm chapters
+  useEffect(() => {
+    if (mode !== 'guided') return;
+    const cur = currentPosRef.current;
+    const dist = Math.hypot(targetPosition[0] - cur.x, targetPosition[1] - cur.z);
+    if (dist > 12.0) {
+      const appX = targetPosition[0] - Math.sin(targetYaw) * 3.5;
+      const appZ = targetPosition[1] - Math.cos(targetYaw) * 3.5;
+      cur.set(appX, sampleTerrainY(appX, appZ), appZ);
+      currentYawRef.current = targetYaw;
+      if (groupRef.current) {
+        groupRef.current.position.copy(cur);
+        groupRef.current.rotation.y = currentYawRef.current;
+      }
+      if (liveTransformRef) {
+        liveTransformRef.current.position.copy(cur);
+        liveTransformRef.current.yaw = currentYawRef.current;
+      }
+    }
+  }, [mode, targetPosition, targetYaw, liveTransformRef]);
 
   // Magical sapphire/gold aura lights attached gently near horse chest & crest
   const steedScale = useMemo(() => 1.05, []);
@@ -381,11 +431,10 @@ export const RiggedWhiteHorse: React.FC<Props> = ({
       const rawGoalDist = Math.hypot(targetPosition[0] - cur.x, targetPosition[1] - cur.z);
 
       if (rawGoalDist > 12.0) {
-        const zSign = targetPosition[1] < cur.z ? 1 : -1;
-        const appZ = targetPosition[1] + zSign * 3.5;
-        const appX = getTrailCenterX(appZ);
+        const appX = targetPosition[0] - Math.sin(targetYaw) * 3.5;
+        const appZ = targetPosition[1] - Math.cos(targetYaw) * 3.5;
         cur.set(appX, sampleTerrainY(appX, appZ), appZ);
-        currentYawRef.current = Math.atan2(targetPosition[0] - appX, targetPosition[1] - appZ);
+        currentYawRef.current = targetYaw;
       }
 
       const [steerX, steerZ] = steerForestHorseTarget(
@@ -469,6 +518,17 @@ export const RiggedWhiteHorse: React.FC<Props> = ({
     // Advance skeletal AnimationMixer
     if (mixerRef.current) {
       mixerRef.current.update(mode === 'explore' ? Math.min(rawDelta, 0.14) : dt);
+    }
+
+    // Subtle secondary breeze wave on TailTip & alert micro-poise on Head without overriding gait
+    const liveElapsed = typeof performance !== 'undefined' ? performance.now() * 0.001 : 0;
+    const spdNorm = mode === 'explore' ? Math.min(1, Math.abs(exploreSpeedRef.current) / 11.5) : 0.25;
+    if (tailTipBoneRef.current) {
+      tailTipBoneRef.current.rotateX((0.08 + spdNorm * 0.14) * Math.sin(liveElapsed * (3.6 + spdNorm * 5.2)));
+      tailTipBoneRef.current.rotateZ((0.05 + spdNorm * 0.08) * Math.cos(liveElapsed * (2.4 + spdNorm * 3.1)));
+    }
+    if (headBoneRef.current && effectiveGait === 'Idle') {
+      headBoneRef.current.rotateZ(0.018 * Math.sin(liveElapsed * 1.4));
     }
 
     // Sync subtle procedural hoof steps when actively stepping on ground

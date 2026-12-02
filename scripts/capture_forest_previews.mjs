@@ -59,11 +59,12 @@ try {
     }
   });
 
-  // Track network loads of forest GLBs to ensure all models arrive cleanly
+  // Track network loads of all forest, open-world & castle GLBs to ensure every model arrives cleanly
   const glbStatuses = new Map();
   page.on('response', (res) => {
-    if (res.url().includes('/models/forest/')) {
-      glbStatuses.set(path.basename(res.url()), res.status());
+    const u = res.url();
+    if (u.includes('/models/')) {
+      glbStatuses.set(path.basename(u), res.status());
     }
   });
 
@@ -74,10 +75,12 @@ try {
 
   const captures = [
     { button: /Ch\. I\b/i, expectText: 'Forest Entrance', file: 'area_1_forest_entrance.png', waitMs: 2200 },
-    { button: /Ch\. II\b/i, expectText: 'Ancient Forest', file: 'area_2_ancient_forest.png', waitMs: 3600 },
-    { button: /Ch\. III\b/i, expectText: 'Waterfall Sanctuary', file: 'area_3_waterfall_sanctuary.png', waitMs: 3600 },
-    { button: /Ch\. IV\b/i, expectText: 'Flower Valley', file: 'area_4_flower_valley.png', waitMs: 3600 },
-    { button: /Ch\. V\b/i, expectText: 'Legendary Trail', file: 'area_5_legendary_trail.png', waitMs: 3600 },
+    { button: /Ch\. II\b/i, expectText: 'Ancient Forest', file: 'area_2_ancient_forest.png', waitMs: 3200 },
+    { button: /Ch\. III\b/i, expectText: 'Waterfall Sanctuary', file: 'area_3_waterfall_sanctuary.png', waitMs: 3200 },
+    { button: /Ch\. IV\b/i, expectText: 'Flower Valley', file: 'area_4_flower_valley.png', waitMs: 3200 },
+    { button: /Ch\. V\b/i, expectText: 'Legendary Trail', file: 'area_5_legendary_trail.png', waitMs: 3200 },
+    { button: /Ch\. VI\b/i, expectText: 'Royal Citadel', file: 'area_6_royal_citadel.png', waitMs: 5800 },
+    { button: /Ch\. VII\b/i, expectText: 'Forgotten Keep', file: 'area_7_forgotten_keep.png', waitMs: 5800 },
   ];
 
   for (const cap of captures) {

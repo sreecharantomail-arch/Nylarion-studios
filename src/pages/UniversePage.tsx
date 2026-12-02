@@ -16,7 +16,7 @@ export const UniversePage: React.FC = () => {
     <div>
       <SeoHead
         title="3D Fantasy Realm — Nylarion Studios"
-        description="Journey across five connected 3D chapters guided by the white armored steed of Nylarion Studios."
+        description="Journey across seven connected 3D realms guided by the white armored steed of Nylarion Studios."
         path="/universe"
       />
 
@@ -39,7 +39,7 @@ export const UniversePage: React.FC = () => {
               Realm Atlas
             </p>
             <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
-              Five Connected Chapters
+              Seven Connected Realms &amp; Citadels
             </h2>
           </div>
           <Link
@@ -50,8 +50,8 @@ export const UniversePage: React.FC = () => {
           </Link>
         </div>
 
-        <div className="grid md:grid-cols-5 gap-4">
-          {([1, 2, 3, 4, 5] as ChapterId[]).map((id) => {
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-4">
+          {([1, 2, 3, 4, 5, 6, 7] as ChapterId[]).map((id) => {
             const c = CHAPTERS[id];
             const selected = activeChapter === id;
             return (

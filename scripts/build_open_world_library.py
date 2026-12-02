@@ -232,7 +232,7 @@ def main() -> None:
     print("\n=== 3. Exporting Open-World GLBs (Smooth-Welded + Continuous UVs) ===")
     emit_ow(
         "mountain_cliff_massif.glb",
-        center_ground_mesh(decimate_mesh(vt_obs["background_cliff_a"], 8500), sink_y=1.2, scale=1.0),
+        center_ground_mesh(decimate_mesh(vt_obs["background_cliff_a"], 2200), sink_y=1.2, scale=1.0),
         [{"name": "rock_face_01", "textures": tex_reg["rock_face_01"], "roughnessFactor": 0.90}],
         "Natural Environment",
         "background_cliff_a",
@@ -240,7 +240,7 @@ def main() -> None:
     )
     emit_ow(
         "cavern_cliff_rock.glb",
-        center_ground_mesh(decimate_mesh(vt_obs["rock_face_2"], 6500), sink_y=0.9, scale=2.0),
+        center_ground_mesh(decimate_mesh(vt_obs["rock_face_2"], 2000), sink_y=0.9, scale=2.0),
         [{"name": "rock_face_2", "textures": tex_reg["rock_face_2"], "roughnessFactor": 0.88}],
         "Natural Environment",
         "rock_face_2",
@@ -248,7 +248,7 @@ def main() -> None:
     )
     emit_ow(
         "dark_boulder_01.glb",
-        center_ground_mesh(decimate_mesh(vt_obs["boulder_01.001"], 3400), sink_y=0.25, scale=1.0),
+        center_ground_mesh(decimate_mesh(vt_obs["boulder_01.001"], 1200), sink_y=0.25, scale=1.0),
         [{"name": "boulder_01", "textures": tex_reg["boulder_01"], "roughnessFactor": 0.88}],
         "Natural Environment",
         "boulder_01.001",
@@ -256,7 +256,7 @@ def main() -> None:
     )
     emit_ow(
         "coastal_shelf_rock.glb",
-        center_ground_mesh(decimate_mesh(vt_obs["coast_rocks_05_LOD0.002"], 5500), sink_y=0.35, scale=1.0),
+        center_ground_mesh(decimate_mesh(vt_obs["coast_rocks_05_LOD0.002"], 1800), sink_y=0.35, scale=1.0),
         [{"name": "coast_rocks_05", "textures": tex_reg["coast_rocks_05"], "roughnessFactor": 0.86}],
         "Natural Environment",
         "coast_rocks_05_LOD0.002",
@@ -264,7 +264,7 @@ def main() -> None:
     )
     emit_ow(
         "moss_boulder_03.glb",
-        center_ground_mesh(decimate_mesh(pf_obs["rock_moss_set_02_rock08_lod0"], 3200), sink_y=0.22, scale=8.5),
+        center_ground_mesh(decimate_mesh(pf_obs["rock_moss_set_02_rock08_lod0"], 1200), sink_y=0.22, scale=8.5),
         [{"name": "rock_moss_02", "textures": tex_reg["rock_moss_02"], "roughnessFactor": 0.86}],
         "Natural Environment",
         "rock_moss_set_02_rock08_lod0",
@@ -272,7 +272,7 @@ def main() -> None:
     )
     emit_ow(
         "ancient_root_arch.glb",
-        center_ground_mesh(decimate_mesh(vt_obs["root_cluster_2_01_lod0"], 5500), sink_y=0.06, scale=3.8),
+        center_ground_mesh(decimate_mesh(vt_obs["root_cluster_2_01_lod0"], 1800), sink_y=0.06, scale=3.8),
         [{"name": "root_cluster_2", "textures": tex_reg["root_cluster_2"], "roughnessFactor": 0.90}],
         "Forest",
         "root_cluster_2_01_lod0",
@@ -280,7 +280,7 @@ def main() -> None:
     )
     emit_ow(
         "ancient_giant_root.glb",
-        center_ground_mesh(decimate_mesh(vt_obs["single_root_LOD0"], 4500), sink_y=0.08, scale=2.8),
+        center_ground_mesh(decimate_mesh(vt_obs["single_root_LOD0"], 1600), sink_y=0.08, scale=2.8),
         [{"name": "single_root", "textures": tex_reg["single_root"], "roughnessFactor": 0.90}],
         "Forest",
         "single_root_LOD0",

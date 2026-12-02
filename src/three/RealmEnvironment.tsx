@@ -1,5 +1,7 @@
-import React from 'react';
+import React, { useMemo, useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
+import * as THREE from 'three';
 import type { ChapterId, GraphicsQuality } from '../types/studio';
 import { REALM_MARKERS, type RealmMarker } from './chapters/chapterConfigs';
 import type { ForestLayout } from './forest/forestTerrain';
@@ -7,6 +9,25 @@ import { ForestTerrainMesh } from './forest/ForestTerrainMesh';
 import { ForestAssets } from './forest/ForestAssets';
 import { WaterSystem } from './forest/WaterSystem';
 import { ForestAtmosphere } from './forest/ForestAtmosphere';
+import { ANCIENT_CASTLE_CENTER, ROYAL_CASTLE_CENTER, generateOpenWorldLayout } from './castles/castleLayout';
+import { useCastlePbrMaterials } from './castles/CastlePbrMaterials';
+import { CastleModelInstances } from './castles/CastleModelInstances';
+import { RoyalLuxuryCastle } from './castles/RoyalLuxuryCastle';
+import { AncientForgottenCastle } from './castles/AncientForgottenCastle';
+
+const CitadelVisibilitySector: React.FC<{
+  center: [number, number];
+  maxDist: number;
+  children: React.ReactNode;
+}> = ({ center, maxDist, children }) => {
+  const ref = useRef<THREE.Group>(null);
+  useFrame(({ camera }) => {
+    const g = ref.current;
+    if (!g) return;
+    g.visible = Math.hypot(camera.position.x - center[0], camera.position.z - center[1]) <= maxDist;
+  });
+  return <group ref={ref}>{children}</group>;
+};
 
 interface Props {
   quality: GraphicsQuality;
@@ -29,6 +50,9 @@ export const RealmEnvironment: React.FC<Props> = ({
   selectedMarkerId,
   onSelectMarker,
 }) => {
+  const castleMats = useCastlePbrMaterials();
+  const openWorldLayout = useMemo(() => generateOpenWorldLayout(quality), [quality]);
+
   return (
     <group name="NylarionEnchantedForestWorld">
       {/* Poly Haven PBR Multi-Splat Continuous Forest Terrain */}
@@ -37,11 +61,27 @@ export const RealmEnvironment: React.FC<Props> = ({
       {/* Atmospheric Sky Dome, Volumetric Sunbeams & Motes */}
       <ForestAtmosphere quality={quality} paused={paused} skyTopColor={skyTopColor} />
 
-      {/* Dedicated Waterfall Cascade, Plunge Pool, Flowing Brook & Wet Crossing Stones */}
+      {/* Dedicated Waterfall Cascade, Plunge Pool, Flowing Brook, Royal Fountain & Chasm River */}
       <WaterSystem quality={quality} paused={paused} />
 
-      {/* 28 Instanced Poly Haven Trees, Bushes, Grass Mats, Ferns, Cliff Faces, Logs, Roots & Stone Ruins */}
+      {/* 26 Instanced Poly Haven Forest Trees, Bushes, Grass Mats, Ferns, Cliff Faces, Logs, Roots & Stone Ruins */}
       <ForestAssets layout={layout} quality={quality} startLoading={heroReady} paused={paused} />
+
+      {/* Sunspire Royal Luxury Palace & Forgotten Mist Citadel */}
+      <CitadelVisibilitySector center={[ROYAL_CASTLE_CENTER.x, ROYAL_CASTLE_CENTER.z]} maxDist={68}>
+        <RoyalLuxuryCastle quality={quality} mats={castleMats} />
+      </CitadelVisibilitySector>
+      <CitadelVisibilitySector center={[ANCIENT_CASTLE_CENTER.x, ANCIENT_CASTLE_CENTER.z + 6]} maxDist={78}>
+        <AncientForgottenCastle quality={quality} paused={paused} mats={castleMats} />
+      </CitadelVisibilitySector>
+
+      {/* Staggered Instanced Castle & Open-World GLBs */}
+      <CastleModelInstances
+        layout={openWorldLayout}
+        quality={quality}
+        activeChapter={activeChapter}
+        startLoading={heroReady}
+      />
 
       {/* Interactive Studio Waystones & Sanctuary Portals (shown cleanly in their host chapters) */}
       {REALM_MARKERS.map((marker) => {

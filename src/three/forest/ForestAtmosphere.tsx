@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo } from 'react';
-import { useFrame, useThree } from '@react-three/fiber';
+import { useFrame } from '@react-three/fiber';
 import { Sparkles } from '@react-three/drei';
 import * as THREE from 'three';
 import type { GraphicsQuality } from '../../types/studio';
@@ -75,49 +75,7 @@ const SKY_FRAGMENT = `
 `;
 
 export const ForestAtmosphere: React.FC<Props> = ({ quality, paused = false, skyTopColor }) => {
-  const { gl, scene } = useThree();
   const timeUniform = useMemo(() => ({ value: 0 }), []);
-
-  // Load Poly Haven alps_field_2k HDR-derived equirectangular map for subtle physical PBR reflections
-  useEffect(() => {
-    if (quality === 'low') {
-      scene.environment = null;
-      return;
-    }
-    let active = true;
-    const loader = new THREE.TextureLoader();
-    const pmrem = new THREE.PMREMGenerator(gl);
-    let envRT: THREE.WebGLRenderTarget | null = null;
-    let rawTex: THREE.Texture | null = null;
-
-    loader.load(
-      '/assets/forest/textures/alps_field_sky.jpg',
-      (tex) => {
-        if (!active) {
-          tex.dispose();
-          return;
-        }
-        rawTex = tex;
-        tex.mapping = THREE.EquirectangularReflectionMapping;
-        tex.colorSpace = THREE.SRGBColorSpace;
-        envRT = pmrem.fromEquirectangular(tex);
-        scene.environment = envRT.texture;
-        scene.environmentIntensity = 0.38;
-      },
-      undefined,
-      () => {
-        // Silent graceful skip if offline
-      }
-    );
-
-    return () => {
-      active = false;
-      scene.environment = null;
-      envRT?.dispose();
-      rawTex?.dispose();
-      pmrem.dispose();
-    };
-  }, [gl, scene, quality]);
 
   const skyMat = useMemo(
     () =>
@@ -171,18 +129,18 @@ export const ForestAtmosphere: React.FC<Props> = ({ quality, paused = false, sky
     []
   );
 
-  // Distant pine mountain silhouette ring framing boundless horizon depth
+  // Distant pine mountain silhouette ring framing boundless horizon depth across forest & both citadels
   const horizonRidgeGeo = useMemo(() => {
-    const g = new THREE.CylinderGeometry(96, 108, 22, 48, 1, true);
+    const g = new THREE.CylinderGeometry(162, 178, 28, 48, 1, true);
     const pos = g.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const y = pos.getY(i);
       if (y > 0) {
         const ang = Math.atan2(pos.getZ(i), pos.getX(i));
         const peak =
-          Math.sin(ang * 7) * 4.5 +
-          Math.cos(ang * 13 + 0.8) * 3.1 +
-          Math.sin(ang * 23) * 1.4;
+          Math.sin(ang * 7) * 5.2 +
+          Math.cos(ang * 13 + 0.8) * 3.6 +
+          Math.sin(ang * 23) * 1.8;
         pos.setY(i, y + peak);
       }
     }
@@ -209,12 +167,12 @@ export const ForestAtmosphere: React.FC<Props> = ({ quality, paused = false, sky
   return (
     <group name="ForestAtmosphere">
       {/* Enchanted atmospheric sky dome */}
-      <mesh material={skyMat} position={[0, 8, -32]}>
-        <sphereGeometry args={[152, 24, 16]} />
+      <mesh material={skyMat} position={[0, 8, -48]}>
+        <sphereGeometry args={[245, 24, 16]} />
       </mesh>
 
       {/* Distant misty evergreen treeline & mountain ridge silhouette */}
-      <mesh geometry={horizonRidgeGeo} position={[0, 4.5, -34]}>
+      <mesh geometry={horizonRidgeGeo} position={[0, 5.5, -48]}>
         <meshStandardMaterial color="#0d1e1b" roughness={0.96} side={THREE.BackSide} />
       </mesh>
 
@@ -233,8 +191,8 @@ export const ForestAtmosphere: React.FC<Props> = ({ quality, paused = false, sky
       {/* Sunlit pollen, morning dew motes, and subtle emerald-gold fireflies */}
       <Sparkles
         count={moteCount}
-        scale={[44, 14, 136]}
-        position={[0, 4.5, -34]}
+        scale={[124, 14, 175]}
+        position={[0, 5.0, -48]}
         size={quality === 'high' ? 3.2 : 2.4}
         speed={0.32}
         color="#ffe29a"
@@ -242,8 +200,8 @@ export const ForestAtmosphere: React.FC<Props> = ({ quality, paused = false, sky
       />
       <Sparkles
         count={Math.floor(moteCount * 0.5)}
-        scale={[36, 10, 128]}
-        position={[0, 3.2, -34]}
+        scale={[110, 11, 165]}
+        position={[0, 3.6, -48]}
         size={2.6}
         speed={0.28}
         color="#7df4ff"

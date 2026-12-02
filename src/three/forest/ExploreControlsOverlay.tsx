@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Gamepad2, LogOut, Zap } from 'lucide-react';
 import type { HorseGait } from '../chapters/chapterConfigs';
 import type { ExploreControlInput, HorseLiveTransform } from '../RiggedWhiteHorse';
-import { getAreaInfoAtZ } from './forestTerrain';
+import { getAreaInfoAtPosition } from './forestTerrain';
 
 interface Props {
   active: boolean;
@@ -53,7 +53,7 @@ export const ExploreControlsOverlay: React.FC<Props> = ({
     if (!active) return;
     const timer = setInterval(() => {
       const live = liveTransformRef.current;
-      const area = getAreaInfoAtZ(live.position.z);
+      const area = getAreaInfoAtPosition(live.position.x, live.position.z);
       setTelemetry({
         speedKmh: Math.round(live.speed * 3.6),
         gait: live.activeGait,

@@ -24,7 +24,7 @@ import {
 import {
   clampCameraAntiClip,
   generateForestLayout,
-  getAreaInfoAtZ,
+  getAreaInfoAtPosition,
   type ObstacleCircle,
 } from './forest/forestTerrain';
 import { ExploreControlsOverlay } from './forest/ExploreControlsOverlay';
@@ -82,8 +82,26 @@ const CameraRig: React.FC<CameraRigProps> = ({
     if (!exploreMode) {
       scene.fog = new THREE.FogExp2(cfg.fogColor, Math.max(0.0085, 0.72 / cfg.fogFar));
       scene.background = new THREE.Color(cfg.skyTop);
+      if (!freeExplore && !focusPoint) {
+        const baseY = sampleTerrainY(cfg.horsePos[0], cfg.horsePos[1]);
+        const nextPos = new THREE.Vector3(
+          cfg.horsePos[0] + cfg.camOffset[0],
+          baseY + cfg.camOffset[1],
+          cfg.horsePos[1] + cfg.camOffset[2]
+        );
+        const nextLook = new THREE.Vector3(
+          cfg.horsePos[0] + cfg.lookOffset[0],
+          baseY + cfg.lookOffset[1],
+          cfg.horsePos[1] + cfg.lookOffset[2]
+        );
+        if (camera.position.distanceTo(nextPos) > 12) {
+          camera.position.copy(nextPos);
+          currentLook.current.copy(nextLook);
+          camera.lookAt(nextLook);
+        }
+      }
     }
-  }, [cfg, scene, exploreMode]);
+  }, [cfg, scene, exploreMode, freeExplore, focusPoint, camera]);
 
   useFrame((_, rawDelta) => {
     if (paused || (freeExplore && !exploreMode)) return;
@@ -101,7 +119,7 @@ const CameraRig: React.FC<CameraRigProps> = ({
         camState.yawOffset += diff * Math.min(1, dt * 1.6);
       }
 
-      const area = getAreaInfoAtZ(horsePos.z);
+      const area = getAreaInfoAtPosition(horsePos.x, horsePos.z);
       const areaCfg = CHAPTERS[area.chapterId];
       desiredFogColor.current.set(areaCfg.fogColor);
       desiredSkyColor.current.set(areaCfg.skyTop);
@@ -255,11 +273,11 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
     return () => obs.disconnect();
   }, []);
 
-  // Guided Tour automatic progression through Chapters 1 -> 5 (never overlaps Explore Mode)
+  // Guided Tour automatic progression through Chapters 1 -> 7 (never overlaps Explore Mode)
   useEffect(() => {
     if (!guidedTour || exploreMode) return;
     const timer = setInterval(() => {
-      setActiveChapter(((activeChapter % 5) + 1) as ChapterId);
+      setActiveChapter(((activeChapter % 7) + 1) as ChapterId);
       playChime(1.1);
     }, 6500);
     return () => clearInterval(timer);
@@ -372,7 +390,7 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
 
   const handleExitExploreMode = () => {
     setExploreMode(false);
-    const area = getAreaInfoAtZ(horseLiveRef.current.position.z);
+    const area = getAreaInfoAtPosition(horseLiveRef.current.position.x, horseLiveRef.current.position.z);
     setActiveChapter(area.chapterId);
     playChime(0.95);
   };
@@ -431,30 +449,39 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
       {/* 3D Canvas OR Reduced-Motion / Non-WebGL Concept Showcase */}
       {webglReady && !reducedMotion ? (
         <Canvas
-          shadows={quality !== 'low'}
-          dpr={quality === 'high' ? [1, 2] : [1, 1]}
+          shadows={quality !== 'low' ? 'percentage' : false}
+          dpr={quality === 'high' ? [1, 1.5] : [1, 1]}
           frameloop={paused ? 'never' : 'always'}
-          gl={{ toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.05 }}
-          camera={{ position: [4.8, 3.2, 31.5], fov: 46, near: 0.25, far: 220 }}
+          gl={{
+            antialias: quality === 'high',
+            powerPreference: 'high-performance',
+            toneMapping: THREE.ACESFilmicToneMapping,
+            toneMappingExposure: 1.05,
+          }}
+          camera={{ position: [4.8, 3.2, 31.5], fov: 46, near: 0.25, far: 300 }}
           className="!absolute inset-0 w-full h-full"
         >
-          <hemisphereLight args={['#9ec3ea', '#1e2c1b', chapterConfig.ambientIntensity * 1.1]} />
+          <hemisphereLight args={['#9ec3ea', '#1e2c1b', chapterConfig.ambientIntensity * 1.28]} />
           <directionalLight
-            position={[26, 38, -16]}
+            position={[
+              (activeChapter === 6 ? 44 : 0) + 26,
+              38,
+              (activeChapter === 6 ? -46 : activeChapter === 7 ? -112 : 0) - 16,
+            ]}
             intensity={2.95}
             color="#ffecc8"
             castShadow={quality !== 'low'}
-            shadow-mapSize={quality === 'high' ? [2048, 2048] : [1024, 1024]}
+            shadow-mapSize={[1024, 1024]}
             shadow-camera-near={1}
-            shadow-camera-far={140}
-            shadow-camera-left={-56}
-            shadow-camera-right={56}
-            shadow-camera-top={56}
-            shadow-camera-bottom={-56}
+            shadow-camera-far={130}
+            shadow-camera-left={-42}
+            shadow-camera-right={42}
+            shadow-camera-top={42}
+            shadow-camera-bottom={-42}
             shadow-bias={-0.0004}
             shadow-normalBias={0.045}
           />
-          <directionalLight position={[-22, 18, 16]} intensity={0.55} color="#84aee0" />
+          <directionalLight position={[-22, 18, 16]} intensity={0.72} color="#84aee0" />
 
           <RiggedWhiteHorse
             mode={exploreMode ? 'explore' : 'guided'}
@@ -523,16 +550,16 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
           <div className="pointer-events-auto max-w-xl ny-panel rounded-2xl p-5 backdrop-blur-md">
             <div className="flex flex-wrap items-center gap-2 mb-2">
               <span className="px-2.5 py-0.5 rounded-full bg-gold/15 border border-gold/40 font-sub text-[11px] font-bold tracking-[0.22em] uppercase text-gold">
-                Chapter {chapterConfig.roman} / V
+                Chapter {chapterConfig.roman} / VII
               </span>
               <span className="font-sub text-xs tracking-[0.18em] uppercase text-cyan-mist">
                 {chapterConfig.subtitle}
               </span>
             </div>
-            <h1 className="font-display text-2xl sm:text-4xl font-bold ny-heading-gradient tracking-wide">
+            <h1 className="font-display text-2xl sm:text-4xl font-bold ny-heading-gradient tracking-wide min-h-[2.25rem] sm:min-h-[2.5rem]">
               {activeChapter === 1 && !introDismissed ? 'Nylarion Studios' : chapterConfig.name}
             </h1>
-            <p className="mt-2 text-sm text-slate-300 leading-relaxed">
+            <p className="mt-2 text-sm text-slate-300 leading-relaxed min-h-[4.2rem]">
               {activeChapter === 1 && !introDismissed
                 ? 'Play Beyond Reality. Enter an independent fantasy game-development realm crafted around imagination, engineering precision, and living worlds.'
                 : chapterConfig.description}
@@ -717,8 +744,8 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
 
       {/* Bottom Chapter Rail */}
       <div className="absolute bottom-4 inset-x-0 z-10 px-4 sm:px-6">
-        <div className="max-w-5xl mx-auto ny-panel rounded-2xl p-2 sm:p-2.5 backdrop-blur-md grid grid-cols-5 gap-1.5 sm:gap-2">
-          {([1, 2, 3, 4, 5] as ChapterId[]).map((id) => {
+        <div className="max-w-7xl mx-auto ny-panel rounded-2xl p-2 sm:p-2.5 backdrop-blur-md grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 sm:gap-2">
+          {([1, 2, 3, 4, 5, 6, 7] as ChapterId[]).map((id) => {
             const c = CHAPTERS[id];
             const active = activeChapter === id;
             return (

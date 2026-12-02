@@ -140,3 +140,4 @@ All external links below were checked individually against source APIs/listings 
 1. **Single Continuous Fantasy Realm:** Merge assets from `/public/models/forest/`, `/public/models/open-world/`, and approved external downloads into one seamless heightfield/world coordinate frame rather than four disconnected maps.
 2. **Consistent Naming & Folders:** Store static props as `public/models/open-world/<slug>.glb`, external rigged horse as `public/models/nylarion-horse.glb`, shared environment textures under `public/assets/open-world/textures/`, and credit `CC-BY 4.0` Sketchfab creators in an attribution manifest/credits modal.
 3. **WebGL Performance Envelope:** Keep `1K` diffuse/normal/roughness textures for environment props, preserve glTF `alphaCutoff` (never `alphaTest = 0` opaque silhouettes on leaves/vines), batch repeated foliage/rocks via `THREE.InstancedMesh` LOD tiers, and target `< 120` draw calls for smooth 60 FPS exploration.
+

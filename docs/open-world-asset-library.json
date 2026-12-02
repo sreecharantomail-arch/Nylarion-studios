@@ -271,12 +271,12 @@
       "license": "CC0 1.0 (Poly Haven)",
       "domain": "Natural Environment",
       "role": "Distant alpine cliff & mountain massif backdrop",
-      "triangles": 8508,
-      "size_kb": 174.1,
+      "triangles": 2202,
+      "size_kb": 45.6,
       "dimensions_m": [
-        25.27,
-        16.14,
-        17.96
+        24.9,
+        15.65,
+        17.84
       ]
     },
     {
@@ -287,12 +287,12 @@
       "license": "CC0 1.0 (Poly Haven)",
       "domain": "Natural Environment",
       "role": "Dark rugged cliff wall for caves, gorges & canyon arches",
-      "triangles": 6526,
-      "size_kb": 146.7,
+      "triangles": 2002,
+      "size_kb": 49.5,
       "dimensions_m": [
-        5.42,
-        4.94,
-        4.17
+        5.41,
+        4.91,
+        4.15
       ]
     },
     {
@@ -303,12 +303,12 @@
       "license": "CC0 1.0 (Poly Haven)",
       "domain": "Natural Environment",
       "role": "Dark cave-mouth & cliffside granite boulder",
-      "triangles": 3386,
-      "size_kb": 89.7,
+      "triangles": 1184,
+      "size_kb": 34.5,
       "dimensions_m": [
         1.23,
-        0.99,
-        1.79
+        0.93,
+        1.75
       ]
     },
     {
@@ -319,12 +319,12 @@
       "license": "CC0 1.0 (Poly Haven)",
       "domain": "Natural Environment",
       "role": "Layered riverside & lake-shelf stone formation",
-      "triangles": 5343,
-      "size_kb": 127.7,
+      "triangles": 1773,
+      "size_kb": 47.2,
       "dimensions_m": [
-        3.02,
-        0.98,
-        2.74
+        2.88,
+        0.95,
+        2.72
       ]
     },
     {
@@ -335,12 +335,12 @@
       "license": "CC0 1.0 (Poly Haven)",
       "domain": "Natural Environment",
       "role": "Secondary moss-draped forest & waterfall rock",
-      "triangles": 3182,
-      "size_kb": 70.7,
+      "triangles": 1216,
+      "size_kb": 28.0,
       "dimensions_m": [
-        2.26,
-        0.99,
-        1.85
+        2.22,
+        0.98,
+        1.82
       ]
     },
     {
@@ -351,12 +351,12 @@
       "license": "CC0 1.0 (Poly Haven)",
       "domain": "Forest",
       "role": "Giant intertwined ancient tree roots & natural arch frame",
-      "triangles": 5486,
-      "size_kb": 127.2,
+      "triangles": 1813,
+      "size_kb": 44.3,
       "dimensions_m": [
-        1.17,
-        0.44,
-        3.7
+        1.15,
+        0.41,
+        3.68
       ]
     },
     {
@@ -367,12 +367,12 @@
       "license": "CC0 1.0 (Poly Haven)",
       "domain": "Forest",
       "role": "Hero ancient exposed root buttress for giant elder trees",
-      "triangles": 4467,
-      "size_kb": 108.3,
+      "triangles": 1596,
+      "size_kb": 42.2,
       "dimensions_m": [
-        1.51,
-        0.46,
-        5.06
+        1.45,
+        0.45,
+        5.02
       ]
     },
     {
