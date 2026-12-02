@@ -489,9 +489,9 @@ export const RiggedWhiteHorse: React.FC<Props> = ({
   return (
     <group ref={groupRef} scale={steedScale}>
       {loadedScene && <primitive object={loadedScene} />}
-      {/* Subtle sapphire rim glow + golden crest light following the legendary steed */}
-      <pointLight position={[0, 1.8, 0.8]} color="#ffd578" intensity={1.8} distance={7} decay={2} />
-      <pointLight position={[0, 1.1, -0.6]} color="#2575ff" intensity={1.5} distance={6.5} decay={2} />
+      {/* Subtle sunlit crest accent + gentle cool sky rim following the legendary steed */}
+      <pointLight position={[0, 1.8, 0.8]} color="#ffdf9e" intensity={0.95} distance={4.2} decay={2} />
+      <pointLight position={[0, 1.2, -0.6]} color="#6aa8ff" intensity={0.45} distance={3.5} decay={2} />
     </group>
   );
 };

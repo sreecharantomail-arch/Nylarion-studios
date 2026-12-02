@@ -1,252 +1,262 @@
 [
   {
     "file": "pine_hero_01.glb",
-    "triangles": 6970,
-    "size_kb": 190.4,
+    "triangles": 2967,
+    "size_kb": 113.5,
     "dimensions_m": [
-      2.6,
-      16.64,
-      3.14
+      7.42,
+      17.09,
+      7.17
     ]
   },
   {
     "file": "pine_hero_02.glb",
-    "triangles": 6935,
-    "size_kb": 186.9,
+    "triangles": 2843,
+    "size_kb": 112.8,
     "dimensions_m": [
-      2.65,
-      12.61,
-      3.03
+      7.78,
+      13.27,
+      6.9
     ]
   },
   {
     "file": "fir_hero_01.glb",
-    "triangles": 11098,
-    "size_kb": 828.8,
+    "triangles": 2904,
+    "size_kb": 99.2,
     "dimensions_m": [
-      5.9,
-      17.6,
-      8.17
+      7.07,
+      18.35,
+      6.69
     ]
   },
   {
     "file": "pine_sapling.glb",
-    "triangles": 4326,
-    "size_kb": 102.4,
+    "triangles": 1548,
+    "size_kb": 54.2,
     "dimensions_m": [
-      1.06,
-      1.29,
-      0.86
+      1.7,
+      2.93,
+      1.68
     ]
   },
   {
     "file": "fir_sapling.glb",
-    "triangles": 3101,
-    "size_kb": 212.2,
+    "triangles": 1554,
+    "size_kb": 55.4,
     "dimensions_m": [
-      1.49,
-      1.32,
-      1.46
+      1.64,
+      2.82,
+      1.61
     ]
   },
   {
     "file": "jacaranda_tree.glb",
-    "triangles": 6635,
-    "size_kb": 287.4,
+    "triangles": 8396,
+    "size_kb": 286.3,
     "dimensions_m": [
-      11.55,
-      11.51,
-      9.37
+      10.43,
+      10.61,
+      7.88
     ]
   },
   {
     "file": "woodland_tree.glb",
-    "triangles": 8254,
-    "size_kb": 321.9,
+    "triangles": 5096,
+    "size_kb": 165.4,
     "dimensions_m": [
-      1.79,
-      3.65,
-      2.53
+      2.12,
+      3.74,
+      2.81
     ]
   },
   {
     "file": "island_tree.glb",
-    "triangles": 5304,
-    "size_kb": 301.5,
+    "triangles": 4750,
+    "size_kb": 154.9,
     "dimensions_m": [
-      3.26,
-      3.54,
-      3.16
+      3.41,
+      3.62,
+      3.43
     ]
   },
   {
     "file": "fern_cluster_01.glb",
-    "triangles": 1022,
-    "size_kb": 50.7,
+    "triangles": 603,
+    "size_kb": 21.9,
     "dimensions_m": [
-      0.97,
-      0.42,
-      0.84
+      1.15,
+      0.46,
+      0.92
     ]
   },
   {
     "file": "fern_cluster_02.glb",
-    "triangles": 816,
-    "size_kb": 23.4,
+    "triangles": 745,
+    "size_kb": 22.7,
     "dimensions_m": [
-      0.58,
-      0.22,
-      0.6
+      0.8,
+      0.26,
+      0.76
     ]
   },
   {
     "file": "grass_tuft_forest.glb",
-    "triangles": 1309,
-    "size_kb": 89.0,
+    "triangles": 925,
+    "size_kb": 52.3,
     "dimensions_m": [
-      0.51,
-      0.51,
-      0.51
+      1.46,
+      0.56,
+      1.19
     ]
   },
   {
     "file": "grass_tuft_meadow.glb",
-    "triangles": 1215,
-    "size_kb": 42.2,
+    "triangles": 923,
+    "size_kb": 44.3,
     "dimensions_m": [
-      0.61,
-      0.54,
-      0.59
-    ]
-  },
-  {
-    "file": "shrub_flower.glb",
-    "triangles": 694,
-    "size_kb": 21.9,
-    "dimensions_m": [
-      0.39,
-      0.49,
-      0.41
+      1.47,
+      0.78,
+      0.97
     ]
   },
   {
     "file": "shrub_woodland.glb",
-    "triangles": 1790,
-    "size_kb": 52.1,
+    "triangles": 1560,
+    "size_kb": 44.6,
     "dimensions_m": [
-      0.24,
-      0.76,
-      0.28
+      1.46,
+      1.84,
+      1.78
     ]
   },
   {
-    "file": "moss_patch.glb",
-    "triangles": 560,
-    "size_kb": 57.1,
+    "file": "shrub_flower.glb",
+    "triangles": 918,
+    "size_kb": 29.8,
     "dimensions_m": [
+      1.91,
       0.86,
-      1.36,
-      0.77
+      1.71
+    ]
+  },
+  {
+    "file": "hanging_grass.glb",
+    "triangles": 941,
+    "size_kb": 32.8,
+    "dimensions_m": [
+      0.65,
+      1.28,
+      0.7
     ]
   },
   {
     "file": "moss_rock_01.glb",
-    "triangles": 1654,
-    "size_kb": 39.8,
+    "triangles": 3372,
+    "size_kb": 77.7,
     "dimensions_m": [
-      1.31,
-      0.87,
-      2.17
+      1.34,
+      0.89,
+      2.2
     ]
   },
   {
     "file": "moss_rock_02.glb",
-    "triangles": 1057,
-    "size_kb": 29.3,
+    "triangles": 3018,
+    "size_kb": 69.3,
     "dimensions_m": [
-      1.42,
-      1.18,
-      1.31
+      1.44,
+      1.2,
+      1.34
     ]
   },
   {
     "file": "boulder_granite.glb",
-    "triangles": 1100,
-    "size_kb": 31.9,
+    "triangles": 3604,
+    "size_kb": 76.7,
     "dimensions_m": [
-      1.57,
-      1.03,
-      2.34
+      1.6,
+      1.06,
+      2.42
     ]
   },
   {
     "file": "cliff_wall.glb",
-    "triangles": 9461,
-    "size_kb": 410.1,
+    "triangles": 8422,
+    "size_kb": 190.0,
     "dimensions_m": [
-      12.21,
-      3.92,
-      6.61
+      12.83,
+      4.15,
+      6.98
     ]
   },
   {
     "file": "cliff_gorge.glb",
-    "triangles": 11958,
-    "size_kb": 800.9,
+    "triangles": 11528,
+    "size_kb": 252.5,
     "dimensions_m": [
-      15.48,
-      10.12,
-      4.8
+      16.74,
+      10.92,
+      5.21
     ]
   },
   {
     "file": "fallen_log.glb",
-    "triangles": 3252,
-    "size_kb": 227.7,
+    "triangles": 2374,
+    "size_kb": 59.7,
     "dimensions_m": [
-      4.41,
-      1.06,
-      0.95
+      4.6,
+      1.18,
+      0.98
     ]
   },
   {
     "file": "dead_log_pine.glb",
-    "triangles": 2404,
-    "size_kb": 134.8,
+    "triangles": 1798,
+    "size_kb": 58.0,
     "dimensions_m": [
       4.6,
       0.41,
-      0.44
+      0.43
     ]
   },
   {
     "file": "tree_roots.glb",
-    "triangles": 2820,
-    "size_kb": 211.4,
+    "triangles": 2222,
+    "size_kb": 65.5,
     "dimensions_m": [
-      3.41,
-      0.27,
-      1.7
+      3.85,
+      0.29,
+      1.92
     ]
   },
   {
     "file": "ancient_ruins_01.glb",
-    "triangles": 13994,
-    "size_kb": 1022.8,
+    "triangles": 9430,
+    "size_kb": 280.7,
     "dimensions_m": [
-      7.98,
-      5.6,
-      8.01
+      8.74,
+      6.13,
+      8.8
     ]
   },
   {
     "file": "ancient_ruins_02.glb",
-    "triangles": 10429,
-    "size_kb": 753.9,
+    "triangles": 7534,
+    "size_kb": 216.3,
     "dimensions_m": [
-      5.34,
-      3.97,
-      3.93
+      5.84,
+      4.37,
+      4.38
+    ]
+  },
+  {
+    "file": "ancient_ruins_03.glb",
+    "triangles": 9485,
+    "size_kb": 273.4,
+    "dimensions_m": [
+      9.11,
+      7.8,
+      6.96
     ]
   }
 ]

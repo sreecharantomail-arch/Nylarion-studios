@@ -27,7 +27,7 @@ const ALL_ASSET_IDS: ForestAssetId[] = [
   'grass_tuft_meadow',
   'shrub_flower',
   'shrub_woodland',
-  'moss_patch',
+  'hanging_grass',
   'moss_rock_01',
   'moss_rock_02',
   'boulder_granite',
@@ -38,21 +38,25 @@ const ALL_ASSET_IDS: ForestAssetId[] = [
   'tree_roots',
   'ancient_ruins_01',
   'ancient_ruins_02',
+  'ancient_ruins_03',
 ];
 
 const WIND_MATERIAL_KEYWORDS = [
+  'bough',
   'twig',
   'leaves',
   'fern',
   'grass',
   'shrub',
-  'moss',
+  'wildflower',
 ];
 
 const SHADOW_CASTER_ASSETS = new Set<ForestAssetId>([
   'pine_hero_01',
   'pine_hero_02',
   'fir_hero_01',
+  'pine_sapling',
+  'fir_sapling',
   'jacaranda_tree',
   'woodland_tree',
   'island_tree',
@@ -61,6 +65,7 @@ const SHADOW_CASTER_ASSETS = new Set<ForestAssetId>([
   'cliff_gorge',
   'ancient_ruins_01',
   'ancient_ruins_02',
+  'ancient_ruins_03',
 ]);
 
 function applyWindMaterialPatch(
@@ -72,14 +77,25 @@ function applyWindMaterialPatch(
   if (!std.isMeshStandardMaterial) return;
   const nm = (std.name || '').toLowerCase();
   const isFoliage = WIND_MATERIAL_KEYWORDS.some((kw) => nm.includes(kw));
+  const isConiferNeedle = nm.includes('bough') || nm.includes('twig');
+  const isGrass = nm.includes('grass');
 
-  if (std.alphaMap || std.alphaTest > 0 || nm.includes('twig') || nm.includes('leaves') || nm.includes('fern') || nm.includes('grass') || nm.includes('shrub')) {
-    std.alphaTest = 0.38;
+  if (
+    std.alphaMap ||
+    std.alphaTest > 0 ||
+    isConiferNeedle ||
+    isGrass ||
+    nm.includes('leaves') ||
+    nm.includes('fern') ||
+    nm.includes('shrub') ||
+    nm.includes('wildflower')
+  ) {
+    std.alphaTest = isConiferNeedle ? 0.34 : 0.28;
     std.transparent = false;
     std.side = THREE.DoubleSide;
   }
 
-  std.envMapIntensity = isFoliage ? 0.85 : 0.72;
+  std.envMapIntensity = isFoliage ? 0.56 : 0.44;
   if (!isFoliage) return;
 
   std.customProgramCacheKey = () => `nylarion-foliage-wind-${swayAmp.toFixed(2)}`;
@@ -106,6 +122,12 @@ function applyWindMaterialPatch(
          transformed.x += gust * uWindAmp * hWeight;
          transformed.z += cos(uWindTime * 1.2 + phase * 0.9) * (uWindAmp * 0.65) * hWeight;`
       );
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <lights_fragment_end>',
+      `#include <lights_fragment_end>
+       // Gentle foliage subsurface transmittance prevents needle interiors from crushing black
+       reflectedLight.indirectDiffuse += diffuseColor.rgb * 0.075;`
+    );
   };
   std.needsUpdate = true;
 }
@@ -128,7 +150,7 @@ const DETAIL_ASSETS = new Set<ForestAssetId>([
   'grass_tuft_meadow',
   'shrub_flower',
   'shrub_woodland',
-  'moss_patch',
+  'hanging_grass',
   'moss_rock_01',
   'moss_rock_02',
   'boulder_granite',
@@ -204,105 +226,6 @@ const InstancedPrimitiveBatch: React.FC<{
   );
 };
 
-/** Low natural alpine wildflower rosette clusters across Area 4 Flower Valley meadow. */
-const FlowerMeadowLayer: React.FC<{
-  wildflowers: ForestLayout['wildflowers'];
-  windUniform: { value: number };
-}> = ({ wildflowers, windUniform }) => {
-  const stemRef = useRef<THREE.InstancedMesh>(null);
-  const headRef = useRef<THREE.InstancedMesh>(null);
-
-  const { stemGeo, headGeo, stemMat, headMat } = useMemo(() => {
-    const sg = new THREE.CylinderGeometry(0.008, 0.012, 0.14, 4);
-    sg.translate(0, 0.07, 0);
-
-    // Compact low multi-petal wildflower bloom nestled gently inside meadow grass
-    const hg = new THREE.CircleGeometry(0.075, 5);
-    hg.rotateX(-Math.PI * 0.44);
-    hg.translate(0, 0.14, 0);
-
-    const sm = new THREE.MeshStandardMaterial({
-      color: '#3f682f',
-      roughness: 0.8,
-    });
-    const hm = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      roughness: 0.52,
-      emissive: '#382500',
-      emissiveIntensity: 0.25,
-      side: THREE.DoubleSide,
-    });
-
-    hm.customProgramCacheKey = () => 'nylarion-blossom-wind-v1';
-    hm.onBeforeCompile = (shader) => {
-      shader.uniforms.uWindTime = windUniform;
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-           uniform float uWindTime;`
-        )
-        .replace(
-          '#include <begin_vertex>',
-          `#include <begin_vertex>
-           vec4 io = vec4(0.0, 0.0, 0.0, 1.0);
-           #ifdef USE_INSTANCING
-             io = instanceMatrix * io;
-           #endif
-           float s = smoothstep(0.04, 0.32, position.y);
-           transformed.x += sin(uWindTime * 2.1 + io.x * 0.7 + io.z * 0.5) * 0.055 * s;`
-        );
-    };
-
-    return { stemGeo: sg, headGeo: hg, stemMat: sm, headMat: hm };
-  }, [windUniform]);
-
-  useEffect(() => {
-    const dummy = new THREE.Object3D();
-    const col = new THREE.Color();
-    if (!stemRef.current || !headRef.current) return;
-    for (let i = 0; i < wildflowers.length; i++) {
-      const f = wildflowers[i];
-      dummy.position.set(f.x, f.y, f.z);
-      dummy.rotation.set(0, f.rotY, 0);
-      dummy.scale.set(f.scale, f.scale, f.scale);
-      dummy.updateMatrix();
-      stemRef.current.setMatrixAt(i, dummy.matrix);
-      headRef.current.setMatrixAt(i, dummy.matrix);
-      col.set(f.colorHex);
-      headRef.current.setColorAt(i, col);
-    }
-    stemRef.current.instanceMatrix.needsUpdate = true;
-    headRef.current.instanceMatrix.needsUpdate = true;
-    stemRef.current.computeBoundingSphere();
-    headRef.current.computeBoundingSphere();
-    if (stemRef.current.boundingSphere) stemRef.current.boundingSphere.radius += 1.0;
-    if (headRef.current.boundingSphere) headRef.current.boundingSphere.radius += 1.0;
-    if (headRef.current.instanceColor) {
-      headRef.current.instanceColor.needsUpdate = true;
-      (headRef.current.material as THREE.Material).needsUpdate = true;
-    }
-  }, [wildflowers]);
-
-  useEffect(() => {
-    return () => {
-      stemGeo.dispose();
-      headGeo.dispose();
-      stemMat.dispose();
-      headMat.dispose();
-    };
-  }, [stemGeo, headGeo, stemMat, headMat]);
-
-  if (wildflowers.length === 0) return null;
-
-  return (
-    <group name="FlowerValleyWildflowers">
-      <instancedMesh ref={stemRef} args={[stemGeo, stemMat, wildflowers.length]} frustumCulled={true} />
-      <instancedMesh ref={headRef} args={[headGeo, headMat, wildflowers.length]} frustumCulled={true} />
-    </group>
-  );
-};
-
 interface Props {
   layout: ForestLayout;
   quality: GraphicsQuality;
@@ -340,7 +263,7 @@ export const ForestAssets: React.FC<Props> = ({
         const prims: LoadedPrimitive[] = [];
         const isSmallUnderstory =
           id.startsWith('fern') || id.startsWith('grass') || id.startsWith('shrub');
-        const swayAmp = isSmallUnderstory ? 0.055 : 0.085;
+        const swayAmp = isSmallUnderstory ? 0.038 : 0.042;
 
         gltf.scene.traverse((obj) => {
           const mesh = obj as THREE.Mesh;
@@ -380,8 +303,8 @@ export const ForestAssets: React.FC<Props> = ({
 
   const castEnabled = quality !== 'low';
   const receiveEnabled = quality !== 'low';
-  const detailMaxDist = quality === 'high' ? 68 : quality === 'medium' ? 48 : 36;
-  const canopyMaxDist = quality === 'high' ? 115 : quality === 'medium' ? 96 : 72;
+  const detailMaxDist = quality === 'high' ? 76 : quality === 'medium' ? 56 : 42;
+  const canopyMaxDist = quality === 'high' ? 120 : quality === 'medium' ? 105 : 82;
 
   const bandedPlacements = useMemo(() => {
     return Z_BANDS.map((band) => {
@@ -442,10 +365,6 @@ export const ForestAssets: React.FC<Props> = ({
           </BandGroup>
         </React.Fragment>
       ))}
-
-      <BandGroup bandCenterZ={-51} maxDist={detailMaxDist}>
-        <FlowerMeadowLayer wildflowers={layout.wildflowers} windUniform={windTime} />
-      </BandGroup>
     </group>
   );
 };

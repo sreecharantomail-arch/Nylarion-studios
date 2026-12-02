@@ -61,13 +61,14 @@ const SKY_FRAGMENT = `
 
   void main() {
     float h = clamp(vWorldDir.y, -0.15, 1.0);
-    float horizonT = smoothstep(-0.08, 0.42, h);
+    float horizonT = smoothstep(-0.04, 0.55, h);
     vec3 sky = mix(uHorizonColor, uZenithColor, horizonT);
 
-    // Soft golden sun scattering & dusk bloom on canopy horizon
+    // Crisp upper-canopy sun scatter without muddy brown horizon wash
     float sunAlign = max(dot(normalize(vWorldDir), normalize(uSunDir)), 0.0);
-    float halo = pow(sunAlign, 8.0) * 0.48 + pow(sunAlign, 64.0) * 0.95;
-    sky += uSunColor * halo * (1.0 - horizonT * 0.5);
+    float halo = pow(sunAlign, 36.0) * 0.28 + pow(sunAlign, 180.0) * 0.65;
+    float upperMask = smoothstep(0.08, 0.45, h);
+    sky += uSunColor * halo * upperMask;
 
     gl_FragColor = vec4(sky, 1.0);
   }
@@ -101,7 +102,7 @@ export const ForestAtmosphere: React.FC<Props> = ({ quality, paused = false, sky
         tex.colorSpace = THREE.SRGBColorSpace;
         envRT = pmrem.fromEquirectangular(tex);
         scene.environment = envRT.texture;
-        scene.environmentIntensity = 0.55;
+        scene.environmentIntensity = 0.38;
       },
       undefined,
       () => {
@@ -123,9 +124,9 @@ export const ForestAtmosphere: React.FC<Props> = ({ quality, paused = false, sky
       new THREE.ShaderMaterial({
         uniforms: {
           uZenithColor: { value: new THREE.Color(skyTopColor) },
-          uHorizonColor: { value: new THREE.Color('#273d5e') },
-          uSunColor: { value: new THREE.Color('#ffcf84') },
-          uSunDir: { value: new THREE.Vector3(0.45, 0.34, -0.82).normalize() },
+          uHorizonColor: { value: new THREE.Color('#1a2c38') },
+          uSunColor: { value: new THREE.Color('#ffecc4') },
+          uSunDir: { value: new THREE.Vector3(0.45, 0.56, -0.68).normalize() },
         },
         vertexShader: SKY_VERTEX,
         fragmentShader: SKY_FRAGMENT,
@@ -145,8 +146,8 @@ export const ForestAtmosphere: React.FC<Props> = ({ quality, paused = false, sky
       new THREE.ShaderMaterial({
         uniforms: {
           uTime: timeUniform,
-          uColor: { value: new THREE.Color('#ffdfa0') },
-          uIntensity: { value: 0.11 },
+          uColor: { value: new THREE.Color('#fff0c8') },
+          uIntensity: { value: 0.065 },
         },
         vertexShader: SUNBEAM_VERTEX,
         fragmentShader: SUNBEAM_FRAGMENT,
@@ -212,9 +213,9 @@ export const ForestAtmosphere: React.FC<Props> = ({ quality, paused = false, sky
         <sphereGeometry args={[152, 24, 16]} />
       </mesh>
 
-      {/* Distant misty forest treeline & ridge silhouette */}
-      <mesh geometry={horizonRidgeGeo} position={[0, 4.0, -34]}>
-        <meshStandardMaterial color="#091628" roughness={0.95} side={THREE.BackSide} />
+      {/* Distant misty evergreen treeline & mountain ridge silhouette */}
+      <mesh geometry={horizonRidgeGeo} position={[0, 4.5, -34]}>
+        <meshStandardMaterial color="#0d1e1b" roughness={0.96} side={THREE.BackSide} />
       </mesh>
 
       {/* Golden volumetric light shafts filtering through canopy */}

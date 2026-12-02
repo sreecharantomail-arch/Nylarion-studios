@@ -438,22 +438,23 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
           camera={{ position: [4.8, 3.2, 31.5], fov: 46, near: 0.25, far: 220 }}
           className="!absolute inset-0 w-full h-full"
         >
-          <hemisphereLight args={['#a9d2ff', '#1c2b1e', chapterConfig.ambientIntensity * 1.15]} />
+          <hemisphereLight args={['#9ec3ea', '#1e2c1b', chapterConfig.ambientIntensity * 1.1]} />
           <directionalLight
-            position={[24, 42, 12]}
-            intensity={2.65}
-            color="#ffe5aa"
+            position={[26, 38, -16]}
+            intensity={2.95}
+            color="#ffecc8"
             castShadow={quality !== 'low'}
             shadow-mapSize={quality === 'high' ? [2048, 2048] : [1024, 1024]}
             shadow-camera-near={1}
-            shadow-camera-far={135}
-            shadow-camera-left={-54}
-            shadow-camera-right={54}
-            shadow-camera-top={54}
-            shadow-camera-bottom={-54}
-            shadow-bias={-0.0005}
+            shadow-camera-far={140}
+            shadow-camera-left={-56}
+            shadow-camera-right={56}
+            shadow-camera-top={56}
+            shadow-camera-bottom={-56}
+            shadow-bias={-0.0004}
+            shadow-normalBias={0.045}
           />
-          <directionalLight position={[-22, 14, -30]} intensity={1.15} color="#347cff" />
+          <directionalLight position={[-22, 18, 16]} intensity={0.55} color="#84aee0" />
 
           <RiggedWhiteHorse
             mode={exploreMode ? 'explore' : 'guided'}

@@ -65,31 +65,31 @@ const STREAM_FRAGMENT_SHADER = `
     vec3 viewDir = normalize(cameraPosition - vWorldPos);
     float fresnel = pow(1.0 - clamp(dot(viewDir, n), 0.0, 1.0), 3.0);
 
-    // Rich alpine emerald-sapphire depth + sunlit sky reflection
-    vec3 deepWater = vec3(0.03, 0.16, 0.26);
-    vec3 shallowWater = vec3(0.09, 0.36, 0.44);
-    vec3 skyReflect = vec3(0.42, 0.68, 0.94);
+    // Rich alpine emerald-sapphire depth + sunlit sky reflection + lively rapids even when viewed overhead
+    vec3 deepWater = vec3(0.08, 0.28, 0.40);
+    vec3 shallowWater = vec3(0.18, 0.48, 0.56);
+    vec3 skyReflect = vec3(0.46, 0.72, 0.96);
     vec3 sunGlint = vec3(1.0, 0.91, 0.68);
 
-    vec3 baseCol = mix(deepWater, shallowWater, wave * 0.65);
-    vec3 col = mix(baseCol, skyReflect, clamp(fresnel * 0.85 + 0.12, 0.0, 0.88));
+    vec3 baseCol = mix(deepWater, shallowWater, wave * 0.75);
+    vec3 col = mix(baseCol, skyReflect, clamp(fresnel * 0.78 + 0.24, 0.0, 0.90));
 
     // Specular sun highlight along ripples
     vec3 sunDir = normalize(vec3(0.48, 0.72, 0.50));
     vec3 halfVec = normalize(sunDir + viewDir);
-    float spec = pow(max(dot(n, halfVec), 0.0), 48.0);
-    col += sunGlint * spec * 1.35;
+    float spec = pow(max(dot(n, halfVec), 0.0), 40.0);
+    col += sunGlint * spec * 1.45;
 
-    // Aerated whitewater foam rings radiating from waterfall plunge center
+    // Aerated whitewater foam rings radiating from waterfall plunge center + flowing brook riffles
     float dPool = length(vWorldPos.xz - uPoolCenter);
     float ringWave = sin(dPool * 3.6 - uTime * 4.6) * 0.5 + 0.5;
-    float plungeFoam = (1.0 - smoothstep(1.2, 5.2, dPool)) * smoothstep(0.45, 0.85, wave + ringWave * 0.45);
-    float streamFoam = smoothstep(0.74, 0.94, wave) * 0.45;
+    float plungeFoam = (1.0 - smoothstep(1.2, 5.2, dPool)) * smoothstep(0.42, 0.85, wave + ringWave * 0.45);
+    float streamFoam = smoothstep(0.60, 0.86, wave) * 0.55;
     float foam = clamp(plungeFoam + streamFoam, 0.0, 1.0);
-    col = mix(col, vec3(0.88, 0.96, 1.0), foam * 0.78);
+    col = mix(col, vec3(0.88, 0.96, 1.0), foam * 0.76);
 
     // Soft feathered bank edge alpha
-    float edgeAlpha = smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.82, vUv.y);
+    float edgeAlpha = smoothstep(0.0, 0.30, vUv.y) * smoothstep(1.0, 0.70, vUv.y);
     float alpha = clamp((0.76 + fresnel * 0.2 + foam * 0.22) * edgeAlpha, 0.0, 0.96);
 
     gl_FragColor = vec4(col, alpha);
@@ -165,14 +165,14 @@ export const WaterSystem: React.FC<Props> = ({ quality, paused = false }) => {
   const streamGeo = useMemo(() => {
     const segsX = quality === 'low' ? 36 : 72;
     const segsZ = 8;
-    const geo = new THREE.PlaneGeometry(54, 4.6, segsX, segsZ);
+    const geo = new THREE.PlaneGeometry(54, 3.8, segsX, segsZ);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const localX = pos.getX(i);
       const localZ = pos.getZ(i);
       const worldX = localX + 14.0; // Span X from -13 to +41
-      const widenPool = worldX < -4.0 ? 2.6 - (worldX + 13.0) * 0.15 : 1.0;
+      const widenPool = worldX < -4.5 ? 2.1 - (worldX + 13.0) * 0.12 : 1.0;
       const worldZ = getStreamCenterZ(worldX) + localZ * Math.max(1.0, widenPool);
       pos.setXYZ(i, worldX, WATER_SURFACE_Y, worldZ);
     }
@@ -181,7 +181,7 @@ export const WaterSystem: React.FC<Props> = ({ quality, paused = false }) => {
   }, [quality]);
 
   const poolGeo = useMemo(() => {
-    const g = new THREE.CircleGeometry(7.2, quality === 'low' ? 28 : 48);
+    const g = new THREE.CircleGeometry(5.2, quality === 'low' ? 28 : 48);
     g.rotateX(-Math.PI / 2);
     // Keep soft UV edge attenuation in ShaderMaterial: map radial distance into vUv.y in [0.05..0.95]
     const uv = g.attributes.uv;
@@ -189,7 +189,7 @@ export const WaterSystem: React.FC<Props> = ({ quality, paused = false }) => {
     for (let i = 0; i < pos.count; i++) {
       const px = pos.getX(i);
       const pz = pos.getZ(i);
-      const radial = Math.min(1, Math.hypot(px, pz) / 7.2);
+      const radial = Math.min(1, Math.hypot(px, pz) / 5.2);
       uv.setXY(i, 0.5, 0.5 - radial * 0.49);
     }
     return g;
@@ -249,11 +249,11 @@ export const WaterSystem: React.FC<Props> = ({ quality, paused = false }) => {
 
   return (
     <group name="WaterfallSanctuaryWater">
-      {/* Tranquil emerald-sapphire plunge pool under waterfall */}
+      {/* Tranquil emerald-sapphire plunge pool seated strictly inside gorge basin */}
       <mesh
         geometry={poolGeo}
         material={streamMat}
-        position={[WATER_POOL_CENTER.x, WATER_SURFACE_Y + 0.01, WATER_POOL_CENTER.z]}
+        position={[WATER_POOL_CENTER.x - 0.65, WATER_SURFACE_Y + 0.01, WATER_POOL_CENTER.z]}
       />
 
       {/* Winding downstream forest brook */}

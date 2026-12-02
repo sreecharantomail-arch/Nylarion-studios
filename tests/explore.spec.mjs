@@ -132,7 +132,7 @@ try {
     null,
     { polling: 100, timeout: 20000 }
   );
-  await page.screenshot({ path: path.join(previewsDir, 'explore_desktop.png') });
+  await page.screenshot({ path: path.join(previewsDir, 'explore_desktop.png'), timeout: 60000, animations: 'disabled' });
 
   // Release forward keys cleanly and allow landing completion
   await page.keyboard.up('ShiftLeft');
@@ -265,7 +265,7 @@ try {
   );
 
   // Capture mobile Explore Mode screenshot with touch UI active
-  await mPage.screenshot({ path: path.join(previewsDir, 'explore_mobile.png') });
+  await mPage.screenshot({ path: path.join(previewsDir, 'explore_mobile.png'), timeout: 60000, animations: 'disabled' });
 
   // Trigger mobile Jump while riding
   await mPage.mouse.up();

@@ -69,8 +69,8 @@ try {
 
   await page.goto(`${baseUrl}/universe`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('text=20 Bones Active', { timeout: 25000 });
-  // Allow progressive GLB batches & initial shadows to settle
-  await page.waitForTimeout(5500);
+  // Allow progressive 28 GLB batches & initial shadows to settle
+  await page.waitForTimeout(7000);
 
   const captures = [
     { button: /Ch\. I\b/i, expectText: 'Forest Entrance', file: 'area_1_forest_entrance.png', waitMs: 2200 },
@@ -105,6 +105,7 @@ try {
   }
 } finally {
   await browser?.close();
+  server?.closeAllConnections?.();
   await new Promise((resolve) => server?.close(resolve));
   closeDb();
   for (const suffix of ['', '-wal', '-shm']) {
