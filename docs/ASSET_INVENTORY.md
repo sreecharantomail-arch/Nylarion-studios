@@ -1,5 +1,7 @@
 # Nylarion Studios — Asset Inventory & Missing Asset Registry
 
+> **Open World Expansion Audit:** See [`docs/OPEN_WORLD_ASSET_INVENTORY.md`](./OPEN_WORLD_ASSET_INVENTORY.md), [`docs/open-world-asset-library.json`](./open-world-asset-library.json), and [`docs/open-world-contact-sheet.html`](./open-world-contact-sheet.html) for the unified Open World library (`35` extracted local CC0 GLBs + PBR materials) and license-verified external gap shortlist covering Royal Castle, Ancient Ruins, Natural Environment & Rigged Horse.
+
 ## 1. Reusable Verified Assets (Imported to `public/`)
 
 | Asset | Original Source | Destination | Status & Notes |
