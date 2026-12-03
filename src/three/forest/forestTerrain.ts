@@ -314,7 +314,7 @@ export function generateForestLayout(quality: GraphicsQuality): ForestLayout {
   const obstacles: ObstacleCircle[] = [...generateCastleObstacles()];
   const wildflowers: ForestLayout['wildflowers'] = [];
 
-  const qScale = quality === 'low' ? 0.45 : quality === 'medium' ? 0.72 : 1.05;
+  const qScale = quality === 'low' ? 0.45 : quality === 'medium' ? 0.72 : quality === 'ultra' ? 1.2 : 1.05;
 
   const isProtectedOpenWorldZone = (x: number, z: number): boolean => {
     // East Royal Causeway corridor (Flower Valley -> Royal Gatehouse)

@@ -33,12 +33,13 @@ const StudioCtx = createContext<StudioContextValue | null>(null);
 function detectInitialQuality(): GraphicsQuality {
   if (typeof window === 'undefined') return 'medium';
   const saved = window.localStorage.getItem('nylarion_quality');
-  if (saved === 'low' || saved === 'medium' || saved === 'high') return saved;
+  if (saved === 'low' || saved === 'medium' || saved === 'high' || saved === 'ultra') return saved;
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   if (reduced) return 'low';
   const mem = (navigator as unknown as { deviceMemory?: number }).deviceMemory;
-  const isMobile = window.innerWidth < 768;
-  if (isMobile || (typeof mem === 'number' && mem <= 4)) return 'low';
+  const shortestEdge = Math.min(window.innerWidth, window.innerHeight);
+  const coarsePointer = window.matchMedia?.('(pointer: coarse)').matches;
+  if (shortestEdge < 768 || coarsePointer || (typeof mem === 'number' && mem <= 4)) return 'low';
   return 'medium';
 }
 

@@ -162,7 +162,7 @@ export const ForestAtmosphere: React.FC<Props> = ({ quality, paused = false, sky
     };
   }, [skyMat, rayGeo, rayMat, horizonRidgeGeo]);
 
-  const moteCount = quality === 'low' ? 110 : quality === 'medium' ? 240 : 440;
+  const moteCount = quality === 'low' ? 110 : quality === 'medium' ? 240 : quality === 'ultra' ? 560 : 440;
 
   return (
     <group name="ForestAtmosphere">
@@ -193,7 +193,7 @@ export const ForestAtmosphere: React.FC<Props> = ({ quality, paused = false, sky
         count={moteCount}
         scale={[124, 14, 175]}
         position={[0, 5.0, -48]}
-        size={quality === 'high' ? 3.2 : 2.4}
+        size={quality === 'high' || quality === 'ultra' ? 3.2 : 2.4}
         speed={0.32}
         color="#ffe29a"
         opacity={0.68}

@@ -303,8 +303,9 @@ export const ForestAssets: React.FC<Props> = ({
 
   const castEnabled = quality !== 'low';
   const receiveEnabled = quality !== 'low';
-  const detailMaxDist = quality === 'high' ? 76 : quality === 'medium' ? 56 : 42;
-  const canopyMaxDist = quality === 'high' ? 120 : quality === 'medium' ? 105 : 82;
+  const highOrUltra = quality === 'high' || quality === 'ultra';
+  const detailMaxDist = quality === 'ultra' ? 92 : quality === 'high' ? 76 : quality === 'medium' ? 56 : 42;
+  const canopyMaxDist = quality === 'ultra' ? 140 : quality === 'high' ? 120 : quality === 'medium' ? 105 : 82;
 
   const bandedPlacements = useMemo(() => {
     return Z_BANDS.map((band) => {
@@ -336,7 +337,7 @@ export const ForestAssets: React.FC<Props> = ({
                   material={prim.material}
                   placements={list}
                   castShadow={
-                    castEnabled && isHeroShadowAsset && (quality === 'high' || idx === 0)
+                    castEnabled && isHeroShadowAsset && (highOrUltra || idx === 0)
                   }
                   receiveShadow={receiveEnabled}
                 />
@@ -356,7 +357,7 @@ export const ForestAssets: React.FC<Props> = ({
                   material={prim.material}
                   placements={list}
                   castShadow={
-                    castEnabled && isHeroShadowAsset && (quality === 'high' || idx === 0)
+                    castEnabled && isHeroShadowAsset && (highOrUltra || idx === 0)
                   }
                   receiveShadow={receiveEnabled}
                 />

@@ -5,9 +5,9 @@ import type { GraphicsQuality } from '../../types/studio';
 import {
   cubeFaceUvToSphereDir,
   PLANET_SEA_RADIUS,
-  samplePlanetNormal,
   samplePlanetSurface,
 } from './planetMath';
+import { PLANET_QUALITY_PROFILES } from './planetQuality';
 import { evaluateQuadtreeLeaves, type QuadtreeNodeSpec } from './planetQuadtree';
 
 interface Props {
@@ -17,15 +17,51 @@ interface Props {
   camWorld64Ref: React.MutableRefObject<THREE.Vector3>;
 }
 
-const TERRAIN_SEG = 16; // 16x16 quads per quadtree leaf + skirt ring
 const PERIOD_M = 50.0;  // Common period where scale * 50 is exact integer (0.04->2, 0.06->3, 0.08->4, 0.10->5, 0.14->7)
 
-function loadPlanetTex(url: string, isColor = true): THREE.Texture {
+const cachedTerrainIndices = new Map<number, Uint16Array>();
+function getTerrainIndexTemplate(seg: number): Uint16Array {
+  let arr = cachedTerrainIndices.get(seg);
+  if (arr) return arr;
+  const out: number[] = [];
+  for (let iy = 0; iy < seg; iy++) {
+    for (let ix = 0; ix < seg; ix++) {
+      const a = iy * (seg + 1) + ix;
+      const b = a + 1;
+      const c = (iy + 1) * (seg + 1) + ix;
+      const d = c + 1;
+      out.push(a, b, c, b, d, c);
+    }
+  }
+  let skirtPtr = (seg + 1) * (seg + 1);
+  const addSkirtIdx = (edgeStart: number, step: number, reverse: boolean) => {
+    const startIdx = skirtPtr;
+    skirtPtr += seg + 1;
+    for (let i = 0; i < seg; i++) {
+      const a = edgeStart + i * step;
+      const b = edgeStart + (i + 1) * step;
+      const sa = startIdx + i;
+      const sb = sa + 1;
+      if (reverse) out.push(a, sa, b, b, sa, sb);
+      else out.push(a, b, sa, b, sb, sa);
+    }
+  };
+  const stride = seg + 1;
+  addSkirtIdx(0, 1, false);                  // bottom
+  addSkirtIdx(seg, stride, false);           // right
+  addSkirtIdx(seg * stride, 1, true);        // top
+  addSkirtIdx(0, stride, true);              // left
+  arr = new Uint16Array(out);
+  cachedTerrainIndices.set(seg, arr);
+  return arr;
+}
+
+function loadPlanetTex(url: string, anisotropy = 2): THREE.Texture {
   const tex = new THREE.TextureLoader().load(url);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.anisotropy = 2;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = anisotropy;
   return tex;
 }
 
@@ -39,8 +75,7 @@ function floorMultiple(val: number, period: number): number {
   return Math.floor(val / period) * period;
 }
 
-function buildQuadtreeTerrainTileGeometry(node: QuadtreeNodeSpec): BuiltTerrainTile {
-  const seg = TERRAIN_SEG;
+function buildQuadtreeTerrainTileGeometry(node: QuadtreeNodeSpec, seg: number): BuiltTerrainTile {
   const gridVerts = (seg + 1) * (seg + 1);
   const skirtVerts = (seg + 1) * 4;
   const totalVerts = gridVerts + skirtVerts;
@@ -58,69 +93,95 @@ function buildQuadtreeTerrainTileGeometry(node: QuadtreeNodeSpec): BuiltTerrainT
   const oxFloor = floorMultiple(cx, PERIOD_M);
   const oyFloor = floorMultiple(cy, PERIOD_M);
   const ozFloor = floorMultiple(cz, PERIOD_M);
-  const nTmp = new THREE.Vector3();
+
+  // Sample extended (seg+3)x(seg+3) grid once so central-difference normals skip 3x redundant JS noise calls
+  const extDim = seg + 3;
+  const extWX = new Float64Array(extDim * extDim);
+  const extWY = new Float64Array(extDim * extDim);
+  const extWZ = new Float64Array(extDim * extDim);
+  const extDirX = new Float64Array(extDim * extDim);
+  const extDirY = new Float64Array(extDim * extDim);
+  const extDirZ = new Float64Array(extDim * extDim);
+
+  const du = (node.u1 - node.u0) / seg;
+  const dv = (node.v1 - node.v0) / seg;
 
   let ptr = 0;
-  for (let iy = 0; iy <= seg; iy++) {
-    const v = node.v0 + (iy / seg) * (node.v1 - node.v0);
-    for (let ix = 0; ix <= seg; ix++) {
-      const u = node.u0 + (ix / seg) * (node.u1 - node.u0);
+  for (let gy = -1; gy <= seg + 1; gy++) {
+    const v = node.v0 + gy * dv;
+    for (let gx = -1; gx <= seg + 1; gx++) {
+      const u = node.u0 + gx * du;
       const [dx, dy, dz] = cubeFaceUvToSphereDir(node.face, u, v);
       const surf = samplePlanetSurface(dx, dy, dz);
-      samplePlanetNormal(dx, dy, dz, nTmp);
-
       const wx = dx * surf.radius;
       const wy = dy * surf.radius;
       const wz = dz * surf.radius;
+      const ei = (gy + 1) * extDim + (gx + 1);
+      extWX[ei] = wx;
+      extWY[ei] = wy;
+      extWZ[ei] = wz;
+      extDirX[ei] = dx;
+      extDirY[ei] = dy;
+      extDirZ[ei] = dz;
 
+      if (gx >= 0 && gx <= seg && gy >= 0 && gy <= seg) {
+        const p3 = ptr * 3;
+        positions[p3] = wx - cx;
+        positions[p3 + 1] = wy - cy;
+        positions[p3 + 2] = wz - cz;
+        triPos[p3] = wx - oxFloor;
+        triPos[p3 + 1] = wy - oyFloor;
+        triPos[p3 + 2] = wz - ozFloor;
+        sphereDirs[p3] = dx;
+        sphereDirs[p3 + 1] = dy;
+        sphereDirs[p3 + 2] = dz;
+
+        const p4 = ptr * 4;
+        biomeA[p4] = surf.biomes.forest;
+        biomeA[p4 + 1] = surf.biomes.desert;
+        biomeA[p4 + 2] = surf.biomes.frozen;
+        biomeA[p4 + 3] = surf.biomes.oceanSeabed;
+        biomeB[p4] = surf.biomes.mountainRock;
+        biomeB[p4 + 1] = surf.biomes.beachSand;
+        biomeB[p4 + 2] = surf.biomes.coralShoal;
+        biomeB[p4 + 3] = surf.frozenLakeMask;
+        ptr++;
+      }
+    }
+  }
+
+  // Analytical central-difference normals across interior grid from shared samples
+  ptr = 0;
+  for (let iy = 0; iy <= seg; iy++) {
+    for (let ix = 0; ix <= seg; ix++) {
+      const gx = ix + 1;
+      const gy = iy + 1;
+      const l = gy * extDim + (gx - 1);
+      const r = gy * extDim + (gx + 1);
+      const d = (gy - 1) * extDim + gx;
+      const u = (gy + 1) * extDim + gx;
+      const e1x = extWX[r] - extWX[l], e1y = extWY[r] - extWY[l], e1z = extWZ[r] - extWZ[l];
+      const e2x = extWX[u] - extWX[d], e2y = extWY[u] - extWY[d], e2z = extWZ[u] - extWZ[d];
+      let nx = e1y * e2z - e1z * e2y;
+      let ny = e1z * e2x - e1x * e2z;
+      let nz = e1x * e2y - e1y * e2x;
+      const ci = gy * extDim + gx;
+      if (nx * extDirX[ci] + ny * extDirY[ci] + nz * extDirZ[ci] < 0) {
+        nx = -nx; ny = -ny; nz = -nz;
+      }
+      const invN = 1 / (Math.hypot(nx, ny, nz) || 1);
       const p3 = ptr * 3;
-      positions[p3] = wx - cx;
-      positions[p3 + 1] = wy - cy;
-      positions[p3 + 2] = wz - cz;
-
-      triPos[p3] = wx - oxFloor;
-      triPos[p3 + 1] = wy - oyFloor;
-      triPos[p3 + 2] = wz - ozFloor;
-
-      normals[p3] = nTmp.x;
-      normals[p3 + 1] = nTmp.y;
-      normals[p3 + 2] = nTmp.z;
-
-      sphereDirs[p3] = dx;
-      sphereDirs[p3 + 1] = dy;
-      sphereDirs[p3 + 2] = dz;
-
-      const p4 = ptr * 4;
-      biomeA[p4] = surf.biomes.forest;
-      biomeA[p4 + 1] = surf.biomes.desert;
-      biomeA[p4 + 2] = surf.biomes.frozen;
-      biomeA[p4 + 3] = surf.biomes.oceanSeabed;
-
-      biomeB[p4] = surf.biomes.mountainRock;
-      biomeB[p4 + 1] = surf.biomes.beachSand;
-      biomeB[p4 + 2] = surf.biomes.coralShoal;
-      biomeB[p4 + 3] = surf.frozenLakeMask;
-
+      normals[p3] = nx * invN;
+      normals[p3 + 1] = ny * invN;
+      normals[p3 + 2] = nz * invN;
       ptr++;
     }
   }
 
-  const indices: number[] = [];
-  for (let iy = 0; iy < seg; iy++) {
-    for (let ix = 0; ix < seg; ix++) {
-      const a = iy * (seg + 1) + ix;
-      const b = a + 1;
-      const c = (iy + 1) * (seg + 1) + ix;
-      const d = c + 1;
-      indices.push(a, b, c, b, d, c);
-    }
-  }
-
-  const skirtDrop = Math.max(1.5, Math.min(95.0, node.spanMeters * 0.08));
-  const addSkirt = (edgeIndices: number[], reverse: boolean) => {
-    const startIdx = ptr;
-    for (let i = 0; i < edgeIndices.length; i++) {
-      const src = edgeIndices[i];
+  const skirtDrop = Math.max(2.6, Math.min(115.0, node.spanMeters * 0.1));
+  const copySkirtEdge = (edgeStart: number, step: number) => {
+    for (let i = 0; i <= seg; i++) {
+      const src = edgeStart + i * step;
       const s3 = src * 3, p3 = ptr * 3;
       const dx = sphereDirs[s3], dy = sphereDirs[s3 + 1], dz = sphereDirs[s3 + 2];
       positions[p3] = positions[s3] - dx * skirtDrop;
@@ -146,27 +207,12 @@ function buildQuadtreeTerrainTileGeometry(node: QuadtreeNodeSpec): BuiltTerrainT
       biomeB[p4 + 3] = biomeB[s4 + 3];
       ptr++;
     }
-    for (let i = 0; i < seg; i++) {
-      const a = edgeIndices[i];
-      const b = edgeIndices[i + 1];
-      const sa = startIdx + i;
-      const sb = sa + 1;
-      if (reverse) indices.push(a, sa, b, b, sa, sb);
-      else indices.push(a, b, sa, b, sb, sa);
-    }
   };
-
-  const bot: number[] = [], top: number[] = [], left: number[] = [], right: number[] = [];
-  for (let i = 0; i <= seg; i++) {
-    bot.push(i);
-    top.push(seg * (seg + 1) + i);
-    left.push(i * (seg + 1));
-    right.push(i * (seg + 1) + seg);
-  }
-  addSkirt(bot, false);
-  addSkirt(right, false);
-  addSkirt(top, true);
-  addSkirt(left, true);
+  const stride = seg + 1;
+  copySkirtEdge(0, 1);
+  copySkirtEdge(seg, stride);
+  copySkirtEdge(seg * stride, 1);
+  copySkirtEdge(0, stride);
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -175,7 +221,7 @@ function buildQuadtreeTerrainTileGeometry(node: QuadtreeNodeSpec): BuiltTerrainT
   geo.setAttribute('aSphereDir', new THREE.BufferAttribute(sphereDirs, 3));
   geo.setAttribute('aBiomeA', new THREE.BufferAttribute(biomeA, 4));
   geo.setAttribute('aBiomeB', new THREE.BufferAttribute(biomeB, 4));
-  geo.setIndex(indices);
+  geo.setIndex(new THREE.BufferAttribute(getTerrainIndexTemplate(seg), 1));
   geo.computeBoundingSphere();
 
   return {
@@ -205,6 +251,8 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
     []
   );
 
+  const fastTriplanarUniform = useMemo(() => ({ value: 0 }), []);
+
   const material = useMemo(() => {
     const mat = new THREE.MeshStandardMaterial({
       map: textures.forestGround,
@@ -213,7 +261,7 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
       envMapIntensity: 0.0,
     });
 
-    mat.customProgramCacheKey = () => 'nylarion-planet-quadtree-triplanar-v3';
+    mat.customProgramCacheKey = () => 'nylarion-planet-quadtree-triplanar-v4';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uForestDiff = { value: textures.forestGround };
       shader.uniforms.uDesertSand = { value: textures.desertSand };
@@ -223,6 +271,7 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
       shader.uniforms.uMountainRock = { value: textures.mountainRock };
       shader.uniforms.uBeachSand = { value: textures.beachSand };
       shader.uniforms.uCoralBed = { value: textures.coralBed };
+      shader.uniforms.uFastTriplanar = fastTriplanarUniform;
 
       shader.vertexShader = shader.vertexShader
         .replace(
@@ -260,14 +309,21 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
            uniform sampler2D uMountainRock;
            uniform sampler2D uBeachSand;
            uniform sampler2D uCoralBed;
+           uniform float uFastTriplanar;
            varying vec3 vTriPosP;
            varying vec3 vSphereDirP;
            varying vec3 vWorldNormP;
            varying vec4 vBiomeAP;
            varying vec4 vBiomeBP;
 
-           // Scale factors keep exact integer repeats over PERIOD_M = 50.0 m across seams
+           // Scale factors keep exact integer repeats over PERIOD_M = 50.0 m across seams.
+           // Single-axis dominant planar lookup on LOW / Orbit saves 3x texture bandwidth.
            vec3 sampleTriplanar(sampler2D tex, vec3 p, vec3 triW, float scale) {
+             if (uFastTriplanar > 0.5) {
+               if (triW.y >= triW.x && triW.y >= triW.z) return texture2D(tex, p.xz * scale).rgb;
+               if (triW.x >= triW.z) return texture2D(tex, p.yz * scale).rgb;
+               return texture2D(tex, p.xy * scale).rgb;
+             }
              vec3 xProj = texture2D(tex, p.yz * scale).rgb;
              vec3 yProj = texture2D(tex, p.xz * scale).rgb;
              vec3 zProj = texture2D(tex, p.xy * scale).rgb;
@@ -354,12 +410,38 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
     return mat;
   }, [textures]);
 
+  const prof = PLANET_QUALITY_PROFILES[quality];
+
+  useEffect(() => {
+    fastTriplanarUniform.value = prof.fastTriplanar || orbitGlobe ? 1 : 0;
+  }, [prof.fastTriplanar, orbitGlobe, fastTriplanarUniform]);
+
+  useEffect(() => {
+    Object.values(textures).forEach((t) => {
+      if (t.anisotropy !== prof.anisotropy) {
+        t.anisotropy = prof.anisotropy;
+        t.needsUpdate = true;
+      }
+    });
+  }, [textures, prof.anisotropy]);
+
   const tileCacheRef = useRef<Map<string, BuiltTerrainTile>>(new Map());
+  const builtSegRef = useRef<number>(prof.terrainSeg);
   const meshRefs = useRef<Map<string, THREE.Mesh>>(new Map());
   const [activeTiles, setActiveTiles] = useState<BuiltTerrainTile[]>([]);
   const activeKeySetRef = useRef<string>('');
   const evalTimerRef = useRef(0.2);
   const lastEvalCamRef = useRef(new THREE.Vector3(0, 0, 0));
+
+  useEffect(() => {
+    if (builtSegRef.current !== prof.terrainSeg) {
+      builtSegRef.current = prof.terrainSeg;
+      tileCacheRef.current.forEach((t) => t.geometry.dispose());
+      tileCacheRef.current.clear();
+      activeKeySetRef.current = '';
+      setActiveTiles([]);
+    }
+  }, [prof.terrainSeg]);
 
   useEffect(() => {
     const cache = tileCacheRef.current;
@@ -378,28 +460,21 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
     const origin = renderOriginRef.current;
     const movedLarge = cam64.distanceToSquared(lastEvalCamRef.current) > 250 * 250;
 
-    if (evalTimerRef.current >= 0.08 || activeTiles.length === 0 || movedLarge) {
+    if (evalTimerRef.current >= 0.09 || activeTiles.length === 0 || movedLarge) {
       evalTimerRef.current = 0;
       lastEvalCamRef.current.copy(cam64);
-      const maxLevel = quality === 'low' ? 7 : quality === 'medium' ? 8 : 9;
       const minLevel = 1;
-      const maxLeaves = orbitGlobe
-        ? 96
-        : quality === 'low'
-        ? 68
-        : quality === 'medium'
-        ? 92
-        : 116;
+      const seg = prof.terrainSeg;
       const nodes = evaluateQuadtreeLeaves({
         camWorld64: cam64,
         orbitGlobe,
         minLevel,
-        maxLevel,
-        splitMultiplier: quality === 'high' ? 3.1 : 2.65,
-        maxLeaves,
+        maxLevel: prof.terrainMaxLevel,
+        splitMultiplier: prof.terrainSplitMultiplier,
+        maxLeaves: orbitGlobe ? prof.terrainOrbitMaxLeaves : prof.terrainMaxLeaves,
       });
 
-      let buildsRemaining = activeTiles.length === 0 || movedLarge ? 72 : 24;
+      let buildsRemaining = activeTiles.length === 0 || movedLarge ? 140 : prof.terrainBuildsPerFrame;
       const nextTiles: BuiltTerrainTile[] = [];
       const neededKeys = new Set<string>();
 
@@ -413,7 +488,7 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
       for (const n of nodes) {
         let built = tileCacheRef.current.get(n.key);
         if (!built && (buildsRemaining > 0 || n.level <= minLevel)) {
-          built = buildQuadtreeTerrainTileGeometry(n);
+          built = buildQuadtreeTerrainTileGeometry(n, seg);
           tileCacheRef.current.set(n.key, built);
           if (n.level > minLevel) buildsRemaining--;
         }
@@ -465,19 +540,19 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
               spanMeters,
               boundingRadiusMeters: spanMeters * 0.92 + 950,
             };
-            const baseBuilt = buildQuadtreeTerrainTileGeometry(baseSpec);
+            const baseBuilt = buildQuadtreeTerrainTileGeometry(baseSpec, seg);
             tileCacheRef.current.set(baseSpec.key, baseBuilt);
             pushUnique(baseBuilt);
           }
         }
       }
 
-      if (tileCacheRef.current.size > 180) {
+      if (tileCacheRef.current.size > prof.terrainCacheMax) {
         for (const [k, v] of tileCacheRef.current.entries()) {
           if (!neededKeys.has(k)) {
             v.geometry.dispose();
             tileCacheRef.current.delete(k);
-            if (tileCacheRef.current.size <= 140) break;
+            if (tileCacheRef.current.size <= prof.terrainCacheKeep) break;
           }
         }
       }

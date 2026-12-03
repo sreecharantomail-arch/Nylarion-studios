@@ -326,9 +326,9 @@ export const WaterSystem: React.FC<Props> = ({ quality, paused = false }) => {
       {/* Rising plunge mist & sparkling spray droplets */}
       <group ref={splashRef} position={[WATER_POOL_CENTER.x - 1.4, WATER_SURFACE_Y + 1.1, WATER_POOL_CENTER.z]}>
         <Sparkles
-          count={quality === 'low' ? 35 : quality === 'medium' ? 75 : 130}
+          count={quality === 'low' ? 35 : quality === 'medium' ? 75 : quality === 'ultra' ? 160 : 130}
           scale={[6.2, 3.2, 6.2]}
-          size={quality === 'high' ? 4.4 : 3.2}
+          size={quality === 'high' || quality === 'ultra' ? 4.4 : 3.2}
           speed={0.85}
           color="#d9f4ff"
           opacity={0.72}

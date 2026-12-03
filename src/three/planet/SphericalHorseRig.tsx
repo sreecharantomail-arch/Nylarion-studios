@@ -55,6 +55,9 @@ const _mat = new THREE.Matrix4();
 const _targetQuat = new THREE.Quaternion();
 const _slopeNorm = new THREE.Vector3();
 const _bankQuat = new THREE.Quaternion();
+const _targetPos64 = new THREE.Vector3();
+const _nextDirTmp = new THREE.Vector3();
+const _pushTmp = new THREE.Vector3();
 
 export const SphericalHorseRig: React.FC<Props> = ({
   region,
@@ -233,7 +236,7 @@ export const SphericalHorseRig: React.FC<Props> = ({
 
       const currentSurf = samplePlanetSurface(dir.x, dir.y, dir.z);
       const stepAng = (speedRef.current * frameDt) / Math.max(100, currentSurf.radius);
-      const nextDir = dir.clone().addScaledVector(fwd, stepAng).normalize();
+      _nextDirTmp.copy(dir).addScaledVector(fwd, stepAng).normalize();
 
       // Refresh local cell obstacle list when horse shifts > 55 m from cached sample center
       if (
@@ -257,26 +260,26 @@ export const SphericalHorseRig: React.FC<Props> = ({
       const activeObs = localObsCacheRef.current.obs;
       for (let i = 0; i < activeObs.length; i++) {
         const obs = activeObs[i];
-        const chordDist = nextDir.distanceTo(obs.dir);
+        const chordDist = _nextDirTmp.distanceTo(obs.dir);
         if (obs.jumpable && chordDist < obs.arcRadius + 3.5 / PLANET_SEA_RADIUS) {
           jumpableNearby = true;
         }
         if (chordDist < obs.arcRadius) {
           if (obs.jumpable && airOffsetRef.current > 0.35) continue;
-          const push = nextDir.clone().sub(obs.dir);
-          push.addScaledVector(nextDir, -push.dot(nextDir));
-          if (push.lengthSq() > 1e-10) {
-            push.normalize();
-            nextDir.copy(obs.dir).addScaledVector(push, obs.arcRadius).normalize();
+          _pushTmp.copy(_nextDirTmp).sub(obs.dir);
+          _pushTmp.addScaledVector(_nextDirTmp, -_pushTmp.dot(_nextDirTmp));
+          if (_pushTmp.lengthSq() > 1e-10) {
+            _pushTmp.normalize();
+            _nextDirTmp.copy(obs.dir).addScaledVector(_pushTmp, obs.arcRadius).normalize();
           }
           speedRef.current *= 0.65;
         }
       }
 
-      const nextSurf = samplePlanetSurface(nextDir.x, nextDir.y, nextDir.z);
+      const nextSurf = samplePlanetSurface(_nextDirTmp.x, _nextDirTmp.y, _nextDirTmp.z);
       if (nextSurf.height >= PLANET_MIN_WADE_HEIGHT) {
-        distanceTraveledRef.current += dir.distanceTo(nextDir) * currentSurf.radius;
-        dir.copy(nextDir);
+        distanceTraveledRef.current += dir.distanceTo(_nextDirTmp) * currentSurf.radius;
+        dir.copy(_nextDirTmp);
         fwd.addScaledVector(dir, -fwd.dot(dir)).normalize();
       } else {
         speedRef.current *= 0.2;
@@ -319,16 +322,16 @@ export const SphericalHorseRig: React.FC<Props> = ({
     // Float64 world position + Floating-Origin local transform (keeps GPU coordinates near zero)
     const surf = samplePlanetSurface(dir.x, dir.y, dir.z);
     samplePlanetNormal(dir.x, dir.y, dir.z, _slopeNorm);
-    const targetPos64 = dir.clone().multiplyScalar(surf.radius + airOffsetRef.current);
+    _targetPos64.copy(dir).multiplyScalar(surf.radius + airOffsetRef.current);
 
     if (orbitGlobe) {
       renderOriginRef.current.set(0, 0, 0);
     } else {
-      renderOriginRef.current.copy(targetPos64);
+      renderOriginRef.current.copy(_targetPos64);
     }
 
     const origin = renderOriginRef.current;
-    group.position.set(targetPos64.x - origin.x, targetPos64.y - origin.y, targetPos64.z - origin.z);
+    group.position.set(_targetPos64.x - origin.x, _targetPos64.y - origin.y, _targetPos64.z - origin.z);
 
     _basisY.copy(dir).lerp(_slopeNorm, airOffsetRef.current > 0.04 ? 0.15 : 0.65).normalize();
     _basisZ.copy(fwd).addScaledVector(_basisY, -fwd.dot(_basisY)).normalize();
@@ -344,7 +347,7 @@ export const SphericalHorseRig: React.FC<Props> = ({
 
     const live = liveStateRef.current;
     live.dir.copy(dir);
-    live.worldPos.copy(targetPos64);
+    live.worldPos.copy(_targetPos64);
     live.forwardTangent.copy(fwd);
     live.speed = exploreMode ? Math.abs(speedRef.current) : 0;
     live.airOffset = airOffsetRef.current;

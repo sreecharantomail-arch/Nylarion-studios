@@ -36,8 +36,8 @@ export const ForestTerrainMesh: React.FC<Props> = ({ quality }) => {
   }, [textures]);
 
   const geometry = useMemo(() => {
-    const segX = quality === 'low' ? 56 : quality === 'medium' ? 72 : 88;
-    const segZ = quality === 'low' ? 80 : quality === 'medium' ? 104 : 124;
+    const segX = quality === 'low' ? 56 : quality === 'medium' ? 72 : quality === 'ultra' ? 104 : 88;
+    const segZ = quality === 'low' ? 80 : quality === 'medium' ? 104 : quality === 'ultra' ? 148 : 124;
     const geo = new THREE.PlaneGeometry(184, 240, segX, segZ);
     geo.rotateX(-Math.PI / 2);
 

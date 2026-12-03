@@ -42,19 +42,19 @@ export const StudioControls: React.FC = () => {
         <div
           role="dialog"
           aria-label="Audio and Graphics Settings"
-          className="absolute right-0 top-11 w-64 ny-panel rounded-xl p-4 z-50 space-y-4"
+          className="absolute right-0 top-11 w-72 ny-panel rounded-xl p-4 z-50 space-y-4"
         >
           <div>
             <p className="font-sub text-[11px] tracking-[0.22em] uppercase text-gold mb-2">
               3D Graphics Quality
             </p>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(['low', 'medium', 'high'] as GraphicsQuality[]).map((tier) => (
+            <div className="grid grid-cols-4 gap-1.5">
+              {(['low', 'medium', 'high', 'ultra'] as GraphicsQuality[]).map((tier) => (
                 <button
                   key={tier}
                   type="button"
                   onClick={() => setQuality(tier)}
-                  className={`py-1.5 rounded text-xs font-sub font-bold uppercase tracking-wider transition ${
+                  className={`py-1.5 rounded text-[11px] font-sub font-bold uppercase tracking-wider transition ${
                     quality === tier
                       ? 'bg-cyan-electric text-obsidian'
                       : 'bg-slate-900/90 text-slate-300 border border-slate-700 hover:border-cyan-electric/50'

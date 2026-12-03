@@ -381,11 +381,11 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
       {/* 3D Canvas OR Reduced-Motion / Non-WebGL Concept Showcase */}
       {webglReady && !reducedMotion ? (
         <Canvas
-          shadows={quality !== 'low' ? 'percentage' : false}
-          dpr={quality === 'high' ? [1, 1.5] : [1, 1]}
+          shadows={quality === 'low' ? false : quality === 'medium' ? 'percentage' : 'soft'}
+          dpr={quality === 'ultra' ? [1, 2] : quality === 'high' ? [1, 1.5] : [1, 1]}
           frameloop={paused ? 'never' : 'always'}
           gl={{
-            antialias: quality === 'high',
+            antialias: quality === 'high' || quality === 'ultra',
             powerPreference: 'high-performance',
             toneMapping: THREE.ACESFilmicToneMapping,
             toneMappingExposure: 1.05,

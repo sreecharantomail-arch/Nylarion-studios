@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom';
 import { Compass, Gamepad2, Globe2, Play, Sparkles, Trees } from 'lucide-react';
 import { useStudioAudio } from '../../context/AudioContext';
 import { useStudio } from '../../context/StudioContext';
+import type { GraphicsQuality } from '../../types/studio';
 import type { HorseGait } from '../chapters/chapterConfigs';
 import { ExploreControlsOverlay } from '../forest/ExploreControlsOverlay';
 import type { ExploreControlInput, HorseAssetReport, HorseLiveTransform } from '../RiggedWhiteHorse';
@@ -17,6 +18,7 @@ import {
   type PlanetRegionId,
   samplePlanetSurface,
 } from './planetMath';
+import { PLANET_QUALITY_PROFILES } from './planetQuality';
 import { PlanetTerrainMesh } from './PlanetTerrainMesh';
 import { SphericalOceanMesh } from './SphericalOceanMesh';
 import { PlanetAtmosphere } from './PlanetAtmosphere';
@@ -33,7 +35,7 @@ interface CameraSunRigProps {
   region: PlanetRegionId;
   orbitGlobe: boolean;
   exploreMode: boolean;
-  quality: 'low' | 'medium' | 'high';
+  quality: GraphicsQuality;
   camStateRef: React.MutableRefObject<SphereCameraState>;
   liveStateRef: React.MutableRefObject<SphericalHorseLiveState>;
   renderOriginRef: React.MutableRefObject<THREE.Vector3>;
@@ -135,6 +137,14 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
     camera.lookAt(_curLookRel);
     initializedRef.current = true;
   }, [region, orbitGlobe, camera, camStateRef, renderOriginRef, camWorld64Ref, sunDirWorldRef, keyLightRef, fillLightRef]);
+
+  useEffect(() => {
+    const light = keyLightRef.current;
+    if (light?.shadow?.map) {
+      light.shadow.map.dispose();
+      light.shadow.map = null;
+    }
+  }, [quality, orbitGlobe, keyLightRef]);
 
   useFrame((_, rawDelta) => {
     if (paused) return;
@@ -247,6 +257,7 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
       triangles: gl.info.render.triangles,
       geometries: gl.info.memory.geometries,
       textures: gl.info.memory.textures,
+      programs: gl.info.programs?.length ?? null,
       quality,
       sceneChildren: scene.children.length,
     };
@@ -416,13 +427,16 @@ export const PlanetScene: React.FC = () => {
       }}
       className="relative w-full min-h-[88vh] overflow-hidden border-b border-cyan-electric/20 bg-obsidian"
     >
-      {!reducedMotion && (
+      {!reducedMotion && (() => {
+        const qProf = PLANET_QUALITY_PROFILES[quality];
+        const shadowSize = Math.max(512, qProf.shadowMapSize);
+        return (
         <Canvas
-          shadows={quality !== 'low' && !orbitGlobe ? 'percentage' : false}
-          dpr={quality === 'high' ? [1, 1.5] : [1, 1]}
+          shadows={!orbitGlobe ? qProf.shadows : false}
+          dpr={qProf.dpr}
           frameloop={paused ? 'never' : 'always'}
           gl={{
-            antialias: quality === 'high',
+            antialias: qProf.antialias,
             powerPreference: 'high-performance',
             toneMapping: THREE.ACESFilmicToneMapping,
             toneMappingExposure: 1.08,
@@ -436,9 +450,9 @@ export const PlanetScene: React.FC = () => {
             position={[2200, 3100, 2600]}
             intensity={2.45}
             color="#fff4de"
-            castShadow={quality !== 'low' && !orbitGlobe}
-            shadow-mapSize-width={1024}
-            shadow-mapSize-height={1024}
+            castShadow={Boolean(qProf.shadows) && !orbitGlobe}
+            shadow-mapSize-width={shadowSize}
+            shadow-mapSize-height={shadowSize}
             shadow-camera-near={3900}
             shadow-camera-far={5200}
             shadow-camera-left={-48}
@@ -517,7 +531,8 @@ export const PlanetScene: React.FC = () => {
             horseDirRef={horseDirStableRef}
           />
         </Canvas>
-      )}
+        );
+      })()}
 
       {/* Atmospheric edge vignette */}
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-obsidian/35 via-transparent to-obsidian/80" />
@@ -542,25 +557,25 @@ export const PlanetScene: React.FC = () => {
       />
 
       {/* Top HUD Cards */}
-      <div className="relative z-10 max-w-7xl mx-auto px-3 sm:px-6 pt-3 sm:pt-6 flex flex-col lg:flex-row lg:items-start lg:justify-between gap-2.5 sm:gap-4 pointer-events-none">
+      <div className="relative z-10 max-w-7xl mx-auto px-3 sm:px-6 pt-3 sm:pt-6 [@media(max-height:500px)]:pt-1.5 flex flex-col md:flex-row md:items-start md:justify-between gap-2.5 sm:gap-4 pointer-events-none">
         {!exploreMode ? (
-          <div className="pointer-events-auto max-w-xl ny-panel rounded-2xl p-3.5 sm:p-5 backdrop-blur-md">
-            <div className="flex flex-wrap items-center gap-2 mb-1.5 sm:mb-2">
+          <div className="pointer-events-auto max-w-md lg:max-w-xl ny-panel rounded-2xl p-3 sm:p-5 [@media(max-height:500px)]:p-2.5 backdrop-blur-md">
+            <div className="flex flex-wrap items-center gap-2 mb-1.5 sm:mb-2 [@media(max-height:500px)]:mb-1">
               <span className="px-2.5 py-0.5 rounded-full bg-gold/15 border border-gold/40 font-sub text-[10px] sm:text-[11px] font-bold tracking-[0.22em] uppercase text-gold">
                 {orbitGlobe ? 'ORBITAL PLANET VIEW · 20 KM GLOBE' : cfg.code}
               </span>
-              <span className="hidden sm:inline font-sub text-xs tracking-[0.18em] uppercase text-cyan-mist">
+              <span className="hidden sm:inline [@media(max-height:500px)]:hidden font-sub text-xs tracking-[0.18em] uppercase text-cyan-mist">
                 {cfg.subtitle}
               </span>
             </div>
-            <h1 className="font-display text-xl sm:text-4xl font-bold ny-heading-gradient tracking-wide sm:min-h-[2.25rem]">
+            <h1 className="font-display text-xl sm:text-4xl [@media(max-height:500px)]:text-lg font-bold ny-heading-gradient tracking-wide sm:min-h-[2.25rem]">
               {orbitGlobe ? 'Nylarion Fantasy Planet' : cfg.name}
             </h1>
-            <p className="hidden sm:block mt-2 text-sm text-slate-300 leading-relaxed min-h-[4.2rem]">
+            <p className="hidden sm:block [@media(max-height:500px)]:hidden mt-2 text-sm text-slate-300 leading-relaxed min-h-[4.2rem]">
               {cfg.description}
             </p>
 
-            <div className="mt-2.5 sm:mt-4 flex flex-wrap gap-1.5 sm:gap-2">
+            <div className="mt-2.5 sm:mt-4 [@media(max-height:500px)]:mt-1.5 flex flex-wrap gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={enterExplore}
@@ -614,7 +629,7 @@ export const PlanetScene: React.FC = () => {
         )}
 
         <div
-          className={`pointer-events-auto ny-panel rounded-2xl p-3 sm:p-4 w-full lg:w-80 backdrop-blur-md space-y-2 sm:space-y-3 lg:ml-auto ${
+          className={`pointer-events-auto ny-panel rounded-2xl p-2.5 sm:p-4 w-full md:w-72 lg:w-80 backdrop-blur-md space-y-2 sm:space-y-3 md:ml-auto ${
             exploreMode ? 'hidden' : ''
           }`}
         >

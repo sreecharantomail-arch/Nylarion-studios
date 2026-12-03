@@ -1,4 +1,4 @@
-export type GraphicsQuality = 'low' | 'medium' | 'high';
+export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra';
 
 export type ChapterId = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 

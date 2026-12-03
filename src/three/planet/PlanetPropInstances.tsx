@@ -16,6 +16,7 @@ import {
   samplePropCellPlacements,
   type StreamingCellDescriptor,
 } from './planetMath';
+import { PLANET_QUALITY_PROFILES } from './planetQuality';
 
 interface LoadedPrim {
   geometry: THREE.BufferGeometry;
@@ -204,18 +205,36 @@ const MacroInstancedGroup: React.FC<{
   const meshRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
   const tmpMat = useMemo(() => new THREE.Matrix4(), []);
   const tmpPos = useMemo(() => new THREE.Vector3(), []);
+  const lastOriginRef = useRef(new THREE.Vector3(Infinity, Infinity, Infinity));
+  const lastOrbitRef = useRef<boolean | null>(null);
+  const lastPreparedRef = useRef(prepared);
 
   useFrame(() => {
     if (prepared.length === 0) return;
     if (orbitGlobe && !ORBIT_MACRO_KEYS.has(assetKey)) {
-      for (let pi = 0; pi < prims.length; pi++) {
-        const m = meshRefs.current[pi];
-        if (m && m.count !== 0) m.count = 0;
+      if (lastOrbitRef.current !== true) {
+        lastOrbitRef.current = true;
+        for (let pi = 0; pi < prims.length; pi++) {
+          const m = meshRefs.current[pi];
+          if (m && m.count !== 0) m.count = 0;
+        }
       }
       return;
     }
+
     const origin = renderOriginRef.current;
     const cam64 = camWorld64Ref.current;
+    if (
+      lastOrbitRef.current === orbitGlobe &&
+      lastPreparedRef.current === prepared &&
+      origin.distanceToSquared(lastOriginRef.current) < 0.06
+    ) {
+      return;
+    }
+    lastOrbitRef.current = orbitGlobe;
+    lastPreparedRef.current = prepared;
+    lastOriginRef.current.copy(origin);
+
     const maxDist = orbitGlobe ? 32000 : 1200;
     let visibleCount = 0;
 
@@ -245,6 +264,7 @@ const MacroInstancedGroup: React.FC<{
   });
 
   if (prepared.length === 0) return null;
+  const prof = PLANET_QUALITY_PROFILES[quality];
 
   return (
     <group name={`Macro_${assetKey}`}>
@@ -255,7 +275,7 @@ const MacroInstancedGroup: React.FC<{
             meshRefs.current[idx] = el;
           }}
           args={[prim.geometry, prim.material, prepared.length]}
-          castShadow={quality !== 'low' && !orbitGlobe && !DETAIL_KEYS.has(assetKey)}
+          castShadow={prof.macroCastShadow && !orbitGlobe && !DETAIL_KEYS.has(assetKey)}
           receiveShadow={quality !== 'low' && !orbitGlobe}
           frustumCulled={false}
         />
@@ -300,33 +320,46 @@ const BatchedStreamingAssetGroup: React.FC<{
   const meshRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
   const tmpMat = useMemo(() => new THREE.Matrix4(), []);
   const tmpPos = useMemo(() => new THREE.Vector3(), []);
+  const lastOriginRef = useRef(new THREE.Vector3(Infinity, Infinity, Infinity));
+  const lastCamDirRef = useRef(new THREE.Vector3(0, 0, 0));
+  const lastCellsRef = useRef<BuiltPropCell[] | null>(null);
+  const lastQualityRef = useRef<GraphicsQuality>(quality);
+  const prof = PLANET_QUALITY_PROFILES[quality];
 
   useFrame(({ camera }) => {
     if (activeCells.length === 0) {
-      for (let pi = 0; pi < prims.length; pi++) {
-        const m = meshRefs.current[pi];
-        if (m && m.count !== 0) m.count = 0;
+      if (lastCellsRef.current !== activeCells) {
+        lastCellsRef.current = activeCells;
+        for (let pi = 0; pi < prims.length; pi++) {
+          const m = meshRefs.current[pi];
+          if (m && m.count !== 0) m.count = 0;
+        }
       }
       return;
     }
 
     const origin = renderOriginRef.current;
     const cam64 = camWorld64Ref.current;
+    camera.getWorldDirection(_camFwdVec);
+
+    // Dirty-check: skip redundant matrix rebuilds & PCIe buffer uploads when camera & cells haven't moved meaningfully
+    if (
+      lastCellsRef.current === activeCells &&
+      lastQualityRef.current === quality &&
+      origin.distanceToSquared(lastOriginRef.current) < 0.06 &&
+      _camFwdVec.distanceToSquared(lastCamDirRef.current) < 0.0004
+    ) {
+      return;
+    }
+    lastCellsRef.current = activeCells;
+    lastQualityRef.current = quality;
+    lastOriginRef.current.copy(origin);
+    lastCamDirRef.current.copy(_camFwdVec);
+
     const isDetail = DETAIL_KEYS.has(assetKey);
-    const maxDist = isDetail
-      ? quality === 'low'
-        ? 95
-        : quality === 'medium'
-        ? 125
-        : 165
-      : quality === 'low'
-      ? 165
-      : quality === 'medium'
-      ? 225
-      : 295;
+    const maxDist = isDetail ? prof.detailRadius : prof.streamRadius;
     const maxDistSq = maxDist * maxDist;
 
-    camera.getWorldDirection(_camFwdVec);
     let visibleCount = 0;
 
     for (let ci = 0; ci < activeCells.length && visibleCount < MAX_STREAM_INSTANCES_PER_KEY; ci++) {
@@ -367,7 +400,7 @@ const BatchedStreamingAssetGroup: React.FC<{
     }
   });
 
-  const castShadow = quality === 'high' && !DETAIL_KEYS.has(assetKey);
+  const castShadow = prof.streamCastShadow && !DETAIL_KEYS.has(assetKey);
   const receiveShadow = quality !== 'low';
 
   return (
@@ -417,15 +450,16 @@ export const PlanetPropInstances: React.FC<Props> = ({
   const [activeCells, setActiveCells] = useState<BuiltPropCell[]>([]);
   const lastSampleDirRef = useRef<THREE.Vector3>(new THREE.Vector3(0, 0, 0));
   const lastCellSigRef = useRef<string>('');
-  const densityFactor = quality === 'low' ? 0.55 : quality === 'medium' ? 0.85 : 1.15;
+  const prof = PLANET_QUALITY_PROFILES[quality];
+  const densityFactor = prof.propDensityFactor;
 
   const loadOrder = useMemo(() => {
     const pri = PRIORITY_GROUPS[activeRegion] || [];
     const rest = ALL_PLANET_KEYS.filter((k) => !pri.includes(k));
-    return [...pri, ...rest];
+    return { pri, rest };
   }, [activeRegion]);
 
-  // Async staggered biome-priority GLB streaming
+  // Smooth zero-hitch asset loader: burst active biome immediately, then trickle 1 background GLB per idle slice
   useEffect(() => {
     if (!startLoading) return;
     let cancelled = false;
@@ -475,12 +509,31 @@ export const PlanetPropInstances: React.FC<Props> = ({
       }
     };
 
+    const waitIdle = (ms: number) =>
+      new Promise<void>((resolve) => {
+        if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+          (window as unknown as { requestIdleCallback: (cb: () => void, opts: { timeout: number }) => void }).requestIdleCallback(
+            () => resolve(),
+            { timeout: ms }
+          );
+        } else {
+          setTimeout(resolve, ms);
+        }
+      });
+
     (async () => {
-      const pending = loadOrder.filter((k) => !loadedRef.current[k]);
-      for (let i = 0; i < pending.length; i += 3) {
+      const pendingPri = loadOrder.pri.filter((k) => !loadedRef.current[k]);
+      for (let i = 0; i < pendingPri.length; i += 2) {
         if (cancelled) break;
-        await loadBatch(pending.slice(i, i + 3));
-        await new Promise((r) => setTimeout(r, 45));
+        await loadBatch(pendingPri.slice(i, i + 2));
+        await new Promise((r) => setTimeout(r, 35));
+      }
+      const pendingRest = loadOrder.rest.filter((k) => !loadedRef.current[k]);
+      for (let i = 0; i < pendingRest.length; i++) {
+        if (cancelled) break;
+        await waitIdle(140);
+        if (cancelled) break;
+        await loadBatch([pendingRest[i]]);
       }
     })();
 
@@ -525,8 +578,7 @@ export const PlanetPropInstances: React.FC<Props> = ({
     }
 
     lastSampleDirRef.current.copy(hDir);
-    const streamRadius = quality === 'low' ? 185 : quality === 'medium' ? 245 : 310;
-    const descriptors = getActivePropCells(hDir, streamRadius);
+    const descriptors = getActivePropCells(hDir, prof.streamRadius);
     const neededIds = new Set<string>();
     const builtList: BuiltPropCell[] = [];
 
@@ -540,11 +592,11 @@ export const PlanetPropInstances: React.FC<Props> = ({
       builtList.push(built);
     }
 
-    if (cellCacheRef.current.size > 160) {
+    if (cellCacheRef.current.size > prof.propCacheMax) {
       for (const k of cellCacheRef.current.keys()) {
         if (!neededIds.has(k)) {
           cellCacheRef.current.delete(k);
-          if (cellCacheRef.current.size <= 120) break;
+          if (cellCacheRef.current.size <= prof.propCacheKeep) break;
         }
       }
     }

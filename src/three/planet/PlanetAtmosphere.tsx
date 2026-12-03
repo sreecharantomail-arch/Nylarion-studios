@@ -4,6 +4,7 @@ import { Sparkles } from '@react-three/drei';
 import * as THREE from 'three';
 import type { GraphicsQuality } from '../../types/studio';
 import { PLANET_SEA_RADIUS, type PlanetRegionId } from './planetMath';
+import { PLANET_QUALITY_PROFILES } from './planetQuality';
 
 interface Props {
   quality: GraphicsQuality;
@@ -138,7 +139,8 @@ export const PlanetAtmosphere: React.FC<Props> = ({
     }
   });
 
-  const count = quality === 'low' ? 60 : quality === 'medium' ? 120 : 200;
+  const prof = PLANET_QUALITY_PROFILES[quality];
+  const count = prof.particleCount;
   const localColor =
     activeRegion === 'desert-dunes'
       ? '#f5c678'
@@ -175,7 +177,7 @@ export const PlanetAtmosphere: React.FC<Props> = ({
           <Sparkles
             count={Math.floor(count * 0.45)}
             scale={[56, 18, 56]}
-            size={quality === 'high' ? 3.2 : 2.5}
+            size={prof.particleSize}
             speed={activeRegion === 'desert-dunes' ? 1.45 : activeRegion === 'frozen-glacier' ? 0.95 : 0.48}
             color={localColor}
             opacity={0.76}
