@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { GraphicsQuality } from '../../types/studio';
+import { computeSphericalBasis, type PlanetEnvironmentSnapshot } from './planetEnvironment';
 import {
   getActivePropCells,
   PLANET_ASSET_PATHS,
@@ -112,13 +113,37 @@ const ORBIT_MACRO_KEYS = new Set<PlanetAssetKey>([
 const MAX_STREAM_INSTANCES_PER_KEY = 360;
 const _camFwdVec = new THREE.Vector3();
 const _toPropVec = new THREE.Vector3();
+const _windEast = new THREE.Vector3();
+const _windNorth = new THREE.Vector3();
+const _windUp = new THREE.Vector3();
+
+const SHARED_PROP_WIND = {
+  uWindTime: { value: 0 },
+  uWindStrength: { value: 0.25 },
+  uWindDir: { value: new THREE.Vector3(0.85, 0.0, 0.52) },
+};
+
+const FOLIAGE_ASSET_KEYS = new Set<PlanetAssetKey>([
+  'forest_pine',
+  'forest_fir',
+  'forest_jacaranda',
+  'forest_fern',
+  'forest_shrub',
+  'desert_quiver_tree',
+  'desert_scrub_bush',
+  'desert_dry_bush',
+  'oasis_palm',
+  'oasis_fern',
+  'frozen_snow_pine',
+  'coastal_island_tree',
+]);
 
 function tunePlanetPropMaterial(mat: THREE.Material, assetKey: PlanetAssetKey): void {
   const std = mat as THREE.MeshStandardMaterial;
   if (!std.isMeshStandardMaterial) return;
   const nm = (std.name || '').toLowerCase();
   std.envMapIntensity = assetKey === 'frozen_glacier_spire' ? 0.35 : 0.08;
-  if (
+  const isFoliageMat =
     nm.includes('leaf') ||
     nm.includes('leaves') ||
     nm.includes('bough') ||
@@ -127,9 +152,11 @@ function tunePlanetPropMaterial(mat: THREE.Material, assetKey: PlanetAssetKey): 
     nm.includes('shrub') ||
     nm.includes('needle') ||
     nm.includes('grass') ||
+    nm.includes('frond') ||
     std.alphaTest > 0 ||
-    Boolean(std.alphaMap)
-  ) {
+    Boolean(std.alphaMap);
+
+  if (isFoliageMat) {
     std.alphaTest = Math.max(std.alphaTest || 0, 0.28);
     std.transparent = false;
     std.side = THREE.DoubleSide;
@@ -145,6 +172,47 @@ function tunePlanetPropMaterial(mat: THREE.Material, assetKey: PlanetAssetKey): 
   } else {
     std.roughness = Math.max(std.roughness ?? 0.82, 0.72);
   }
+
+  if ((isFoliageMat || FOLIAGE_ASSET_KEYS.has(assetKey)) && std.userData?.windHooked !== true) {
+    std.userData = { ...(std.userData || {}), windHooked: true };
+    std.customProgramCacheKey = () => 'nylarion-planet-foliage-wind-v1';
+    std.onBeforeCompile = (shader) => {
+      shader.uniforms.uWindTime = SHARED_PROP_WIND.uWindTime;
+      shader.uniforms.uWindStrength = SHARED_PROP_WIND.uWindStrength;
+      shader.uniforms.uWindDir = SHARED_PROP_WIND.uWindDir;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           uniform float uWindTime;
+           uniform float uWindStrength;
+           uniform vec3 uWindDir;
+           varying float vWindH;`
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+           vWindH = max(0.0, position.y);`
+        )
+        .replace(
+          '#include <project_vertex>',
+          `vec4 mvPosition = vec4( transformed, 1.0 );
+           #ifdef USE_BATCHING
+             mvPosition = batchingMatrix * mvPosition;
+           #endif
+           #ifdef USE_INSTANCING
+             mvPosition = instanceMatrix * mvPosition;
+           #endif
+           float windBend = smoothstep(0.12, 2.4, vWindH);
+           float windPhase = uWindTime * (1.7 + uWindStrength * 2.5) + dot(mvPosition.xyz, uWindDir) * 0.36;
+           float swayWave = sin(windPhase) * 0.68 + sin(windPhase * 2.17 + 1.1) * 0.32;
+           mvPosition.xyz += uWindDir * (swayWave * uWindStrength * windBend * 0.16);
+           mvPosition = modelViewMatrix * mvPosition;
+           gl_Position = projectionMatrix * mvPosition;`
+        );
+    };
+  }
+
   std.needsUpdate = true;
 }
 
@@ -427,9 +495,11 @@ interface Props {
   activeRegion: PlanetRegionId;
   orbitGlobe: boolean;
   startLoading?: boolean;
+  paused?: boolean;
   renderOriginRef: React.MutableRefObject<THREE.Vector3>;
   camWorld64Ref: React.MutableRefObject<THREE.Vector3>;
   horseDirRef: React.MutableRefObject<THREE.Vector3>;
+  envSnapshotRef: React.MutableRefObject<PlanetEnvironmentSnapshot>;
 }
 
 export const PlanetPropInstances: React.FC<Props> = ({
@@ -438,9 +508,11 @@ export const PlanetPropInstances: React.FC<Props> = ({
   activeRegion,
   orbitGlobe,
   startLoading = true,
+  paused = false,
   renderOriginRef,
   camWorld64Ref,
   horseDirRef,
+  envSnapshotRef,
 }) => {
   const [assets, setAssets] = useState<LoadedAssetMap>({});
   const loadedRef = useRef<LoadedAssetMap>({});
@@ -559,8 +631,22 @@ export const PlanetPropInstances: React.FC<Props> = ({
     };
   }, []);
 
-  // Poll spatial streaming cell ring cleanly every ~75 m movement or region teleport
-  useFrame(() => {
+  // Poll spatial streaming cell ring cleanly every ~75 m movement or region teleport & update foliage wind
+  useFrame((_, rawDelta) => {
+    const env = envSnapshotRef.current;
+    if (!paused) {
+      SHARED_PROP_WIND.uWindTime.value += Math.min(rawDelta, 0.06);
+    }
+    SHARED_PROP_WIND.uWindStrength.value = orbitGlobe ? 0 : env.windStrength01;
+    if (!orbitGlobe) {
+      computeSphericalBasis(horseDirRef.current, _windEast, _windNorth, _windUp);
+      SHARED_PROP_WIND.uWindDir.value
+        .copy(_windEast)
+        .multiplyScalar(env.windTangentEast)
+        .addScaledVector(_windNorth, env.windTangentNorth)
+        .normalize();
+    }
+
     if (orbitGlobe) {
       if (activeCells.length > 0) {
         lastCellSigRef.current = '';

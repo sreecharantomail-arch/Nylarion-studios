@@ -62,6 +62,44 @@ try {
   await page.getByRole('button', { name: 'Surface View' }).first().click();
   await page.waitForSelector('text=V · CONTINENTAL DIVIDE', { timeout: 6000 });
 
+  // Verify Stage 1 dynamic atmosphere, solar day/night presets, regional weather & audio toggle
+  const atmosBadge = page.locator('[data-testid="planet-atmos-badge"]');
+  await atmosBadge.waitFor({ state: 'visible', timeout: 5000 });
+
+  await page.getByRole('button', { name: 'Atmosphere and weather controls' }).click();
+  await page.getByRole('button', { name: /^sunset$/i }).click();
+  await page.waitForFunction(
+    () => (window.__NYLARION_PLANET_DEBUG__?.timeLabel || '') === 'Sunset',
+    null,
+    { polling: 100, timeout: 20000 }
+  );
+  await page.getByRole('button', { name: /^night$/i }).click();
+  await page.waitForFunction(
+    () => (window.__NYLARION_PLANET_DEBUG__?.timeLabel || '') === 'Night',
+    null,
+    { polling: 100, timeout: 20000 }
+  );
+  await page.getByRole('button', { name: /^rain$/i }).click();
+  await page.waitForFunction(
+    () => window.__NYLARION_PLANET_DEBUG__?.weather === 'rain',
+    null,
+    { polling: 100, timeout: 20000 }
+  );
+  await page.getByRole('button', { name: /^storm$/i }).click();
+  await page.waitForFunction(
+    () => window.__NYLARION_PLANET_DEBUG__?.weather === 'storm',
+    null,
+    { polling: 100, timeout: 20000 }
+  );
+  await page.getByRole('button', { name: /^auto$/i }).nth(0).click();
+  await page.getByRole('button', { name: /^auto$/i }).nth(1).click();
+  await page.getByRole('button', { name: 'Atmosphere and weather controls' }).click();
+
+  // Verify Web Audio unmute + re-mute cleanly with zero console errors
+  await page.getByRole('button', { name: 'Unmute studio audio' }).click();
+  await page.waitForTimeout(250);
+  await page.getByRole('button', { name: 'Mute studio audio' }).click();
+
   // Enter spherical Ride Mode and verify WASD / Sprint / Gallop / Jump / Escape exit
   await page.getByRole('button', { name: /Ride Planet/i }).click();
   await page.waitForSelector('[data-testid="explore-overlay"]', { timeout: 8000 });
@@ -101,7 +139,7 @@ try {
 
   assert.deepEqual(pageErrors, [], `Planet page errors: ${pageErrors.join(' | ')}`);
   assert.deepEqual(consoleErrors, [], `Planet console errors: ${consoleErrors.join(' | ')}`);
-  console.log('ALL SPHERICAL PLANET VERIFICATIONS PASSED (5 Continents, Orbit Globe, Spherical Horse Physics, Seamless Navigation).');
+  console.log('ALL SPHERICAL PLANET VERIFICATIONS PASSED (5 Continents, Orbit Globe, Day/Night & Weather, Audio, Spherical Horse Physics, Seamless Navigation).');
 } catch (err) {
   console.error('PLANET TEST FAILED:', err);
   process.exitCode = 1;

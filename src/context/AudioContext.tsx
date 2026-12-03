@@ -1,5 +1,9 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { NylarionAudioEngine } from '../three/AudioEngine';
+import {
+  type EnvironmentalAudioState,
+  type HoofSurfaceType,
+  NylarionAudioEngine,
+} from '../three/AudioEngine';
 
 interface AudioContextValue {
   muted: boolean;
@@ -10,7 +14,9 @@ interface AudioContextValue {
   setMusicVolume: (v: number) => void;
   setSfxVolume: (v: number) => void;
   playChime: (pitch?: number) => void;
-  playHoofStep: (intensity?: number) => void;
+  playHoofStep: (intensity?: number, surface?: HoofSurfaceType) => void;
+  playThunder: (intensity?: number) => void;
+  setEnvironmentState: (state: EnvironmentalAudioState) => void;
 }
 
 const AudioCtx = createContext<AudioContextValue | null>(null);
@@ -66,7 +72,11 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         engineRef.current?.setSfxVolume(v);
       },
       playChime: (pitch = 1) => engineRef.current?.playChime(pitch),
-      playHoofStep: (intensity = 0.5) => engineRef.current?.playHoofStep(intensity),
+      playHoofStep: (intensity = 0.5, surface?: HoofSurfaceType) =>
+        engineRef.current?.playHoofStep(intensity, surface),
+      playThunder: (intensity = 0.8) => engineRef.current?.playThunder(intensity),
+      setEnvironmentState: (state: EnvironmentalAudioState) =>
+        engineRef.current?.setEnvironmentState(state),
     }),
     [muted, musicVolume, sfxVolume]
   );
@@ -79,4 +89,3 @@ export function useStudioAudio() {
   if (!ctx) throw new Error('useStudioAudio must be used inside AudioProvider');
   return ctx;
 }
-

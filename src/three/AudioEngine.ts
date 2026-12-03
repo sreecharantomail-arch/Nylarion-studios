@@ -1,3 +1,27 @@
+import type { PlanetRegionId } from './planet/planetMath';
+
+export interface EnvironmentalAudioState {
+  region: PlanetRegionId | 'forest-universe';
+  dayFactor: number; // 0 = night, 1 = noon
+  windStrength: number; // 0..1
+  rainIntensity: number; // 0..1
+  snowIntensity: number; // 0..1
+  sandstormIntensity: number; // 0..1
+  coastalProximity: number; // 0..1
+  orbitGlobe?: boolean;
+}
+
+export type HoofSurfaceType = 'grass' | 'sand' | 'snow' | 'stone' | 'water';
+
+const REGION_CHORDS: Record<EnvironmentalAudioState['region'], [number, number, number, number]> = {
+  'forest-universe': [73.42, 110.0, 164.81, 185.0],
+  'forest-royal': [73.42, 110.0, 164.81, 185.0],
+  'desert-dunes': [73.42, 110.0, 155.56, 196.0],
+  'frozen-glacier': [69.3, 103.83, 164.81, 246.94],
+  'sapphire-ocean': [65.41, 98.0, 146.83, 185.0],
+  'mountain-caverns': [82.41, 123.47, 164.81, 220.0],
+};
+
 /**
  * Procedural Web Audio Engine for Nylarion Studios.
  * Muted by default; initializes only after explicit user interaction.
@@ -8,12 +32,43 @@ export class NylarionAudioEngine {
   private musicGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
   private ambienceStarted = false;
+
   private droneOscs: OscillatorNode[] = [];
+  private padFilter: BiquadFilterNode | null = null;
+  private padLevel: GainNode | null = null;
+
   private windNode: AudioBufferSourceNode | null = null;
+  private windFilter: BiquadFilterNode | null = null;
+  private windGain: GainNode | null = null;
+
+  private rainNode: AudioBufferSourceNode | null = null;
+  private rainGain: GainNode | null = null;
+
+  private surfNode: AudioBufferSourceNode | null = null;
+  private surfLfo: OscillatorNode | null = null;
+  private surfGain: GainNode | null = null;
+
+  private gritNode: AudioBufferSourceNode | null = null;
+  private gritGain: GainNode | null = null;
+
+  private noiseBuffer: AudioBuffer | null = null;
+  private pinkBuffer: AudioBuffer | null = null;
+  private lastAccentAt = 0;
 
   private muted = true;
   private musicVolume = 0.35;
   private sfxVolume = 0.55;
+
+  private envState: EnvironmentalAudioState = {
+    region: 'forest-universe',
+    dayFactor: 1,
+    windStrength: 0.25,
+    rainIntensity: 0,
+    snowIntensity: 0,
+    sandstormIntensity: 0,
+    coastalProximity: 0,
+    orbitGlobe: false,
+  };
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -52,6 +107,7 @@ export class NylarionAudioEngine {
       }
       if (ctx && this.masterGain) {
         this.masterGain.gain.setTargetAtTime(1, ctx.currentTime, 0.25);
+        this.applyEnvironmentToNodes(this.envState);
       }
     } else if (this.ctx && this.masterGain) {
       this.masterGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.12);
@@ -84,13 +140,39 @@ export class NylarionAudioEngine {
     }
   }
 
+  private getNoiseBuffers(ctx: AudioContext) {
+    if (!this.pinkBuffer) {
+      const bufferSize = ctx.sampleRate * 3;
+      const pb = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+      const out = pb.getChannelData(0);
+      let lastOut = 0;
+      for (let i = 0; i < bufferSize; i++) {
+        const white = Math.random() * 2 - 1;
+        out[i] = (lastOut + 0.02 * white) / 1.02;
+        lastOut = out[i];
+        out[i] *= 2.5;
+      }
+      this.pinkBuffer = pb;
+    }
+    if (!this.noiseBuffer) {
+      const len = ctx.sampleRate * 2;
+      const wb = ctx.createBuffer(1, len, ctx.sampleRate);
+      const ch = wb.getChannelData(0);
+      for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+      this.noiseBuffer = wb;
+    }
+    return { pink: this.pinkBuffer, white: this.noiseBuffer };
+  }
+
   private startForestAmbience() {
     const ctx = this.ctx;
     if (!ctx || !this.musicGain || this.ambienceStarted) return;
     this.ambienceStarted = true;
 
-    // Gentle sapphire harmonic pad (D2, A2, E3, F#3 low-pass filtered)
-    const freqs = [73.42, 110.0, 164.81, 185.0];
+    const { pink, white } = this.getNoiseBuffers(ctx);
+
+    // 1. Biome-reactive musical harmonic drone pad
+    const freqs = REGION_CHORDS[this.envState.region] || REGION_CHORDS['forest-universe'];
     const padFilter = ctx.createBiquadFilter();
     padFilter.type = 'lowpass';
     padFilter.frequency.value = 340;
@@ -98,6 +180,8 @@ export class NylarionAudioEngine {
     padLevel.gain.value = 0.06;
     padFilter.connect(padLevel);
     padLevel.connect(this.musicGain);
+    this.padFilter = padFilter;
+    this.padLevel = padLevel;
 
     for (const freq of freqs) {
       const osc = ctx.createOscillator();
@@ -108,35 +192,202 @@ export class NylarionAudioEngine {
       this.droneOscs.push(osc);
     }
 
-    // Soft filtered nocturnal forest wind noise
-    const bufferSize = ctx.sampleRate * 3;
-    const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const output = noiseBuffer.getChannelData(0);
-    let lastOut = 0;
-    for (let i = 0; i < bufferSize; i++) {
-      const white = Math.random() * 2 - 1;
-      output[i] = (lastOut + 0.02 * white) / 1.02;
-      lastOut = output[i];
-      output[i] *= 2.5;
-    }
-
+    // 2. Wind bed (cutoff & intensity tracks dynamic windStrength)
     const windSource = ctx.createBufferSource();
-    windSource.buffer = noiseBuffer;
+    windSource.buffer = pink;
     windSource.loop = true;
-
     const windFilter = ctx.createBiquadFilter();
     windFilter.type = 'bandpass';
     windFilter.frequency.value = 360;
     windFilter.Q.value = 1.4;
-
     const windGain = ctx.createGain();
     windGain.gain.value = 0.08;
-
     windSource.connect(windFilter);
     windFilter.connect(windGain);
     windGain.connect(this.musicGain);
     windSource.start();
     this.windNode = windSource;
+    this.windFilter = windFilter;
+    this.windGain = windGain;
+
+    // 3. Rain / Squall patter bed
+    const rainSource = ctx.createBufferSource();
+    rainSource.buffer = white;
+    rainSource.loop = true;
+    const rainFilter = ctx.createBiquadFilter();
+    rainFilter.type = 'bandpass';
+    rainFilter.frequency.value = 1280;
+    rainFilter.Q.value = 0.7;
+    const rainGain = ctx.createGain();
+    rainGain.gain.value = 0;
+    rainSource.connect(rainFilter);
+    rainFilter.connect(rainGain);
+    rainGain.connect(this.musicGain);
+    rainSource.start();
+    this.rainNode = rainSource;
+    this.rainGain = rainGain;
+
+    // 4. Slow rolling coastal surf bed
+    const surfSource = ctx.createBufferSource();
+    surfSource.buffer = pink;
+    surfSource.loop = true;
+    const surfFilter = ctx.createBiquadFilter();
+    surfFilter.type = 'lowpass';
+    surfFilter.frequency.value = 260;
+    const surfBaseGain = ctx.createGain();
+    surfBaseGain.gain.value = 0.0;
+    const surfLfo = ctx.createOscillator();
+    surfLfo.frequency.value = 0.13;
+    const surfLfoDepth = ctx.createGain();
+    surfLfoDepth.gain.value = 95;
+    surfLfo.connect(surfLfoDepth);
+    surfLfoDepth.connect(surfFilter.frequency);
+    surfSource.connect(surfFilter);
+    surfFilter.connect(surfBaseGain);
+    surfBaseGain.connect(this.musicGain);
+    surfSource.start();
+    surfLfo.start();
+    this.surfNode = surfSource;
+    this.surfLfo = surfLfo;
+    this.surfGain = surfBaseGain;
+
+    // 5. High-frequency blowing sand / blizzard crystal hiss
+    const gritSource = ctx.createBufferSource();
+    gritSource.buffer = white;
+    gritSource.loop = true;
+    const gritFilter = ctx.createBiquadFilter();
+    gritFilter.type = 'bandpass';
+    gritFilter.frequency.value = 2700;
+    gritFilter.Q.value = 1.9;
+    const gritGain = ctx.createGain();
+    gritGain.gain.value = 0;
+    gritSource.connect(gritFilter);
+    gritFilter.connect(gritGain);
+    gritGain.connect(this.musicGain);
+    gritSource.start();
+    this.gritNode = gritSource;
+    this.gritGain = gritGain;
+
+    this.applyEnvironmentToNodes(this.envState);
+  }
+
+  public setEnvironmentState(next: EnvironmentalAudioState) {
+    this.envState = { ...next };
+    if (this.muted || !this.ctx || !this.ambienceStarted) return;
+    this.applyEnvironmentToNodes(next);
+
+    // Subtle organic ambient nature cues (birdsong by day in temperate woods, soft crickets at twilight/night)
+    const now = this.ctx.currentTime;
+    if (!next.orbitGlobe && now - this.lastAccentAt > 4.2 && next.rainIntensity < 0.35 && next.sandstormIntensity < 0.35) {
+      if ((next.region === 'forest-royal' || next.region === 'sapphire-ocean') && next.dayFactor > 0.52) {
+        this.lastAccentAt = now;
+        this.playForestBird();
+      } else if (next.region === 'forest-royal' && next.dayFactor < 0.22) {
+        this.lastAccentAt = now;
+        this.playNightCricket();
+      }
+    }
+  }
+
+  private applyEnvironmentToNodes(env: EnvironmentalAudioState) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const orbitAtten = env.orbitGlobe ? 0.25 : 1.0;
+
+    // Update biome chord & day/night pad warmth
+    const chord = REGION_CHORDS[env.region] || REGION_CHORDS['forest-universe'];
+    for (let i = 0; i < this.droneOscs.length && i < chord.length; i++) {
+      this.droneOscs[i].frequency.setTargetAtTime(chord[i], now, 1.4);
+    }
+    if (this.padFilter) {
+      this.padFilter.frequency.setTargetAtTime(240 + env.dayFactor * 180, now, 0.9);
+    }
+    if (this.padLevel) {
+      this.padLevel.gain.setTargetAtTime(env.orbitGlobe ? 0.08 : 0.055, now, 0.8);
+    }
+
+    // Wind, Rain, Coastal Surf & Sand/Blizzard crystal layers
+    if (this.windFilter && this.windGain) {
+      this.windFilter.frequency.setTargetAtTime(260 + env.windStrength * 640, now, 0.5);
+      this.windGain.gain.setTargetAtTime((0.035 + env.windStrength * 0.14) * orbitAtten, now, 0.5);
+    }
+    if (this.rainGain) {
+      this.rainGain.gain.setTargetAtTime(env.rainIntensity * 0.13 * orbitAtten, now, 0.45);
+    }
+    if (this.surfGain) {
+      const coastBoost = env.region === 'sapphire-ocean' ? 1.0 : env.coastalProximity;
+      this.surfGain.gain.setTargetAtTime(coastBoost * 0.11 * orbitAtten, now, 0.65);
+    }
+    if (this.gritGain) {
+      const gritAmt = Math.max(env.sandstormIntensity, env.snowIntensity * env.windStrength * 0.72);
+      this.gritGain.gain.setTargetAtTime(gritAmt * 0.07 * orbitAtten, now, 0.45);
+    }
+  }
+
+  private playForestBird() {
+    const ctx = this.ctx;
+    if (!ctx || !this.musicGain) return;
+    const now = ctx.currentTime;
+    const base = 1650 + Math.random() * 650;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.28, now + 0.07);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.92, now + 0.16);
+    g.gain.setValueAtTime(0.0005, now);
+    g.gain.linearRampToValueAtTime(0.022, now + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+    osc.connect(g);
+    g.connect(this.musicGain);
+    osc.start(now);
+    osc.stop(now + 0.25);
+  }
+
+  private playNightCricket() {
+    const ctx = this.ctx;
+    if (!ctx || !this.musicGain) return;
+    const now = ctx.currentTime;
+    for (let k = 0; k < 2; k++) {
+      const t0 = now + k * 0.09;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(4150 + k * 45, t0);
+      g.gain.setValueAtTime(0.0003, t0);
+      g.gain.linearRampToValueAtTime(0.012, t0 + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.065);
+      osc.connect(g);
+      g.connect(this.musicGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.08);
+    }
+  }
+
+  public playThunder(intensity = 0.8) {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain) return;
+    const { pink } = this.getNoiseBuffers(ctx);
+    const now = ctx.currentTime;
+
+    const src = ctx.createBufferSource();
+    src.buffer = pink;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(190, now);
+    filter.frequency.exponentialRampToValueAtTime(48, now + 2.4);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.28 * intensity, now + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.0005, now + 2.6);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.sfxGain);
+    src.start(now);
+    src.stop(now + 2.7);
   }
 
   public playChime(pitchMultiplier = 1) {
@@ -161,7 +412,7 @@ export class NylarionAudioEngine {
     osc.stop(now + 0.6);
   }
 
-  public playHoofStep(intensity = 0.5) {
+  public playHoofStep(intensity = 0.5, surface: HoofSurfaceType = 'grass') {
     if (this.muted) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxGain) return;
@@ -171,12 +422,24 @@ export class NylarionAudioEngine {
     const filter = ctx.createBiquadFilter();
     const gain = ctx.createGain();
 
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(115 + Math.random() * 25, now);
-    osc.frequency.exponentialRampToValueAtTime(42, now + 0.09);
+    const pitch =
+      surface === 'stone'
+        ? 185
+        : surface === 'sand'
+        ? 85
+        : surface === 'snow'
+        ? 95
+        : surface === 'water'
+        ? 145
+        : 115;
+    const cutoff = surface === 'stone' ? 540 : surface === 'water' ? 680 : surface === 'sand' ? 190 : 270;
+
+    osc.type = surface === 'stone' ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(pitch + Math.random() * 25, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.09);
 
     filter.type = 'lowpass';
-    filter.frequency.value = 260;
+    filter.frequency.value = cutoff;
 
     gain.gain.setValueAtTime(0.001, now);
     gain.gain.linearRampToValueAtTime(0.08 * intensity, now + 0.01);
@@ -197,13 +460,14 @@ export class NylarionAudioEngine {
         // ignore
       }
     }
-    try {
-      this.windNode?.stop();
-    } catch {
-      // ignore
+    for (const src of [this.windNode, this.rainNode, this.surfNode, this.gritNode, this.surfLfo]) {
+      try {
+        src?.stop();
+      } catch {
+        // ignore
+      }
     }
     this.ctx?.close().catch(() => {});
     this.ctx = null;
   }
 }
-

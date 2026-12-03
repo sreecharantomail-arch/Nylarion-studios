@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { GraphicsQuality } from '../../types/studio';
+import type { PlanetEnvironmentSnapshot } from './planetEnvironment';
 import {
   cubeFaceUvToSphereDir,
   PLANET_SEA_RADIUS,
@@ -15,6 +16,7 @@ interface Props {
   orbitGlobe: boolean;
   renderOriginRef: React.MutableRefObject<THREE.Vector3>;
   camWorld64Ref: React.MutableRefObject<THREE.Vector3>;
+  envSnapshotRef: React.MutableRefObject<PlanetEnvironmentSnapshot>;
 }
 
 const PERIOD_M = 50.0;  // Common period where scale * 50 is exact integer (0.04->2, 0.06->3, 0.08->4, 0.10->5, 0.14->7)
@@ -236,6 +238,7 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
   orbitGlobe,
   renderOriginRef,
   camWorld64Ref,
+  envSnapshotRef,
 }) => {
   const textures = useMemo(
     () => ({
@@ -252,6 +255,7 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
   );
 
   const fastTriplanarUniform = useMemo(() => ({ value: 0 }), []);
+  const wetnessUniform = useMemo(() => ({ value: 0 }), []);
 
   const material = useMemo(() => {
     const mat = new THREE.MeshStandardMaterial({
@@ -261,7 +265,7 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
       envMapIntensity: 0.0,
     });
 
-    mat.customProgramCacheKey = () => 'nylarion-planet-quadtree-triplanar-v4';
+    mat.customProgramCacheKey = () => 'nylarion-planet-quadtree-triplanar-v5';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uForestDiff = { value: textures.forestGround };
       shader.uniforms.uDesertSand = { value: textures.desertSand };
@@ -272,6 +276,7 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
       shader.uniforms.uBeachSand = { value: textures.beachSand };
       shader.uniforms.uCoralBed = { value: textures.coralBed };
       shader.uniforms.uFastTriplanar = fastTriplanarUniform;
+      shader.uniforms.uWetness = wetnessUniform;
 
       shader.vertexShader = shader.vertexShader
         .replace(
@@ -310,6 +315,7 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
            uniform sampler2D uBeachSand;
            uniform sampler2D uCoralBed;
            uniform float uFastTriplanar;
+           uniform float uWetness;
            varying vec3 vTriPosP;
            varying vec3 vSphereDirP;
            varying vec3 vWorldNormP;
@@ -319,15 +325,22 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
            // Scale factors keep exact integer repeats over PERIOD_M = 50.0 m across seams.
            // Single-axis dominant planar lookup on LOW / Orbit saves 3x texture bandwidth.
            vec3 sampleTriplanar(sampler2D tex, vec3 p, vec3 triW, float scale) {
+             vec3 res = vec3(0.0);
              if (uFastTriplanar > 0.5) {
-               if (triW.y >= triW.x && triW.y >= triW.z) return texture2D(tex, p.xz * scale).rgb;
-               if (triW.x >= triW.z) return texture2D(tex, p.yz * scale).rgb;
-               return texture2D(tex, p.xy * scale).rgb;
+               if (triW.y >= triW.x && triW.y >= triW.z) {
+                 res = texture2D(tex, p.xz * scale).rgb;
+               } else if (triW.x >= triW.z) {
+                 res = texture2D(tex, p.yz * scale).rgb;
+               } else {
+                 res = texture2D(tex, p.xy * scale).rgb;
+               }
+             } else {
+               vec3 xProj = texture2D(tex, p.yz * scale).rgb;
+               vec3 yProj = texture2D(tex, p.xz * scale).rgb;
+               vec3 zProj = texture2D(tex, p.xy * scale).rgb;
+               res = xProj * triW.x + yProj * triW.y + zProj * triW.z;
              }
-             vec3 xProj = texture2D(tex, p.yz * scale).rgb;
-             vec3 yProj = texture2D(tex, p.xz * scale).rgb;
-             vec3 zProj = texture2D(tex, p.xy * scale).rgb;
-             return xProj * triW.x + yProj * triW.y + zProj * triW.z;
+             return res;
            }`
         )
         .replace(
@@ -397,13 +410,15 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
              baseCol = mix(baseCol, bCol, wBeach * 0.82);
            }
 
-           diffuseColor.rgb = baseCol;`
+           float wetDark = mix(1.0, 0.78, uWetness * (1.0 - clamp(vBiomeAP.z, 0.0, 1.0) * 0.85));
+           diffuseColor.rgb = baseCol * wetDark;`
         )
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
            roughnessFactor = mix(roughnessFactor, 0.16, clamp(vBiomeBP.w, 0.0, 1.0));
-           roughnessFactor = mix(roughnessFactor, 0.36, clamp(vBiomeBP.y, 0.0, 1.0) * 0.55);`
+           roughnessFactor = mix(roughnessFactor, 0.36, clamp(vBiomeBP.y, 0.0, 1.0) * 0.55);
+           roughnessFactor = mix(roughnessFactor, 0.22, uWetness * 0.72 * (1.0 - clamp(vBiomeAP.z, 0.0, 1.0) * 0.65));`
         );
     };
 
@@ -454,6 +469,7 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
   }, [textures, material]);
 
   useFrame((_, rawDelta) => {
+    wetnessUniform.value = orbitGlobe ? 0 : envSnapshotRef.current.wetness;
     const dt = Math.min(rawDelta, 0.08);
     evalTimerRef.current += dt;
     const cam64 = camWorld64Ref.current;

@@ -3,14 +3,23 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { Link } from 'react-router-dom';
-import { Compass, Gamepad2, Globe2, Play, Sparkles, Trees } from 'lucide-react';
+import { CloudSun, Compass, Gamepad2, Globe2, Play, Sparkles, Trees } from 'lucide-react';
 import { useStudioAudio } from '../../context/AudioContext';
 import { useStudio } from '../../context/StudioContext';
 import type { GraphicsQuality } from '../../types/studio';
+import type { HoofSurfaceType } from '../AudioEngine';
 import type { HorseGait } from '../chapters/chapterConfigs';
 import { ExploreControlsOverlay } from '../forest/ExploreControlsOverlay';
 import type { ExploreControlInput, HorseAssetReport, HorseLiveTransform } from '../RiggedWhiteHorse';
 import { useExploreKeyboard } from '../useExploreKeyboard';
+import {
+  createInitialEnvControllerState,
+  type PlanetEnvControllerState,
+  type PlanetEnvironmentSnapshot,
+  stepPlanetEnvironment,
+  type TimeOfDayPreset,
+  type WeatherKind,
+} from './planetEnvironment';
 import {
   generatePlanetMacroLayout,
   PLANET_REGIONS,
@@ -36,6 +45,8 @@ interface CameraSunRigProps {
   orbitGlobe: boolean;
   exploreMode: boolean;
   quality: GraphicsQuality;
+  timePreset: TimeOfDayPreset;
+  weatherMode: WeatherKind;
   camStateRef: React.MutableRefObject<SphereCameraState>;
   liveStateRef: React.MutableRefObject<SphericalHorseLiveState>;
   renderOriginRef: React.MutableRefObject<THREE.Vector3>;
@@ -43,6 +54,13 @@ interface CameraSunRigProps {
   sunDirWorldRef: React.MutableRefObject<THREE.Vector3>;
   keyLightRef: React.MutableRefObject<THREE.DirectionalLight | null>;
   fillLightRef: React.MutableRefObject<THREE.DirectionalLight | null>;
+  ambientLightRef: React.MutableRefObject<THREE.AmbientLight | null>;
+  hemiLightRef: React.MutableRefObject<THREE.HemisphereLight | null>;
+  fogRef: React.MutableRefObject<THREE.FogExp2 | null>;
+  envCtrlRef: React.MutableRefObject<PlanetEnvControllerState>;
+  envSnapshotRef: React.MutableRefObject<PlanetEnvironmentSnapshot>;
+  onThunder: (intensity: number) => void;
+  onEnvUiSync: (env: PlanetEnvironmentSnapshot, coastalProximity: number) => void;
   paused: boolean;
 }
 
@@ -54,7 +72,6 @@ const _desiredLook64 = new THREE.Vector3();
 const _curLookRel = new THREE.Vector3();
 const _desCamRel = new THREE.Vector3();
 const _dirNorm = new THREE.Vector3();
-const _sunCalc = new THREE.Vector3();
 const _lerpPt = new THREE.Vector3();
 
 const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
@@ -62,6 +79,8 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
   orbitGlobe,
   exploreMode,
   quality,
+  timePreset,
+  weatherMode,
   camStateRef,
   liveStateRef,
   renderOriginRef,
@@ -69,12 +88,21 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
   sunDirWorldRef,
   keyLightRef,
   fillLightRef,
+  ambientLightRef,
+  hemiLightRef,
+  fogRef,
+  envCtrlRef,
+  envSnapshotRef,
+  onThunder,
+  onEnvUiSync,
   paused,
 }) => {
   const { camera, gl, scene } = useThree();
   const initializedRef = useRef(false);
   const prevOrbitRef = useRef<boolean | null>(null);
   const prevRegionRef = useRef<PlanetRegionId | null>(null);
+  const envElapsedRef = useRef(0);
+  const uiSyncTimerRef = useRef(0.5);
 
   // Maintain dual camera frustums so surface pixels near 0.35m and orbit globe at 25.5km both have clean depth precision
   useEffect(() => {
@@ -139,6 +167,10 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
   }, [region, orbitGlobe, camera, camStateRef, renderOriginRef, camWorld64Ref, sunDirWorldRef, keyLightRef, fillLightRef]);
 
   useEffect(() => {
+    uiSyncTimerRef.current = 1.0;
+  }, [region, orbitGlobe, timePreset, weatherMode]);
+
+  useEffect(() => {
     const light = keyLightRef.current;
     if (light?.shadow?.map) {
       light.shadow.map.dispose();
@@ -148,17 +180,15 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
 
   useFrame((_, rawDelta) => {
     if (paused) return;
+    const dt = Math.min(rawDelta, 0.08);
+    envElapsedRef.current += dt;
     const origin = renderOriginRef.current;
+    const live = liveStateRef.current;
 
     if (orbitGlobe) {
       camera.up.set(0, 1, 0);
       camWorld64Ref.current.copy(camera.position);
-      const sd = sunDirWorldRef.current.set(0.55, 0.45, 0.70).normalize();
-      if (keyLightRef.current) keyLightRef.current.position.copy(sd).multiplyScalar(32000);
-      if (fillLightRef.current) fillLightRef.current.position.copy(sd).multiplyScalar(-24000);
     } else {
-      const dt = Math.min(rawDelta, 0.08);
-      const live = liveStateRef.current;
       const camState = camStateRef.current;
 
       _camUp.copy(live.dir).normalize();
@@ -218,24 +248,84 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
       camera.lookAt(_curLookRel);
 
       camWorld64Ref.current.copy(camera.position).add(origin);
+    }
 
-      // Dynamic sun/sky alignment following horse around all hemispheres & poles (no dark back hemisphere)
-      _sunCalc
-        .copy(_camUp)
-        .multiplyScalar(0.68)
-        .addScaledVector(_camRight, -0.44)
-        .addScaledVector(_camFwd, 0.58)
-        .normalize();
-      sunDirWorldRef.current.copy(_sunCalc);
+    // Advance spherical day/night astronomy, regional weather, wind & dynamic atmosphere
+    const env = stepPlanetEnvironment(envCtrlRef.current, {
+      dt,
+      elapsedSec: envElapsedRef.current,
+      riderDir: live.dir,
+      region: live.activeRegion,
+      orbitGlobe,
+      timePreset,
+      weatherMode,
+    });
+    envSnapshotRef.current = env;
+
+    if (env.lightningTriggered) {
+      onThunder(0.75 + env.stormIntensity * 0.25);
+    }
+
+    if (orbitGlobe) {
+      sunDirWorldRef.current.copy(env.planetSunDir);
       if (keyLightRef.current) {
-        keyLightRef.current.position.copy(_sunCalc).multiplyScalar(4500);
+        keyLightRef.current.position.copy(env.planetSunDir).multiplyScalar(32000);
+        keyLightRef.current.color.set('#fff4de');
+        keyLightRef.current.intensity = 2.55;
+      }
+      if (fillLightRef.current) {
+        fillLightRef.current.position.copy(env.planetSunDir).multiplyScalar(-24000);
+        fillLightRef.current.color.set('#5a7ba8');
+        fillLightRef.current.intensity = 0.42;
+      }
+      if (ambientLightRef.current) {
+        ambientLightRef.current.color.set('#d2e2f8');
+        ambientLightRef.current.intensity = 0.56;
+      }
+      if (hemiLightRef.current) {
+        hemiLightRef.current.intensity = 0.35;
+      }
+      if (fogRef.current) {
+        fogRef.current.density = 0;
+      }
+    } else {
+      const oceanSun = env.localSunElev > 0.05 ? env.planetSunDir : env.surfaceKeyDir;
+      sunDirWorldRef.current.copy(oceanSun);
+
+      if (keyLightRef.current) {
+        keyLightRef.current.position.copy(env.surfaceKeyDir).multiplyScalar(4500);
+        keyLightRef.current.color.copy(env.keyColor);
+        keyLightRef.current.intensity = env.keyIntensity;
       }
       if (fillLightRef.current) {
         fillLightRef.current.position
-          .copy(_sunCalc)
+          .copy(env.surfaceKeyDir)
           .multiplyScalar(-2400)
           .addScaledVector(_camUp, 1800);
+        fillLightRef.current.color.copy(env.fillColor);
+        fillLightRef.current.intensity = env.fillIntensity;
       }
+      if (ambientLightRef.current) {
+        ambientLightRef.current.color.copy(env.ambientColor);
+        ambientLightRef.current.intensity = env.ambientIntensity;
+      }
+      if (hemiLightRef.current) {
+        hemiLightRef.current.color.copy(env.hemiSkyColor);
+        hemiLightRef.current.groundColor.copy(env.hemiGroundColor);
+        hemiLightRef.current.intensity = env.hemiIntensity;
+      }
+      if (fogRef.current) {
+        fogRef.current.color.copy(env.fogColor);
+        fogRef.current.density = env.fogDensity;
+      }
+    }
+
+    uiSyncTimerRef.current += Math.min(rawDelta, 0.4);
+    if (uiSyncTimerRef.current >= 0.35) {
+      uiSyncTimerRef.current = 0;
+      const surf = samplePlanetSurface(live.dir.x, live.dir.y, live.dir.z);
+      const coastal = Math.min(1, surf.biomes.beachSand + surf.biomes.coralShoal + (surf.height < 6 ? 0.45 : 0));
+      onEnvUiSync(env, coastal);
     }
 
     // Read-only telemetry handle for automated performance & scale benchmarking
@@ -253,6 +343,13 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
       activeGait: s.activeGait,
       speedKmh: Math.round(s.speed * 3.6),
       camDist: +camStateRef.current.distance.toFixed(2),
+      solarHour: +env.solarHour.toFixed(2),
+      timeLabel: env.timeLabel,
+      localSunElev: +env.localSunElev.toFixed(3),
+      weather: env.weather,
+      weatherLabel: env.weatherLabel,
+      windSpeedMs: env.windSpeedMs,
+      wetness: +env.wetness.toFixed(2),
       drawCalls: gl.info.render.calls,
       triangles: gl.info.render.triangles,
       geometries: gl.info.memory.geometries,
@@ -280,7 +377,7 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
 
 export const PlanetScene: React.FC = () => {
   const { quality, reducedMotion, guideOpen } = useStudio();
-  const { playChime, playHoofStep } = useStudioAudio();
+  const { playChime, playHoofStep, playThunder, setEnvironmentState } = useStudioAudio();
 
   const [region, setRegion] = useState<PlanetRegionId>('forest-royal');
   const [orbitGlobe, setOrbitGlobe] = useState(false);
@@ -288,6 +385,14 @@ export const PlanetScene: React.FC = () => {
   const [guidedTour, setGuidedTour] = useState(false);
   const [manualGait, setManualGait] = useState<HorseGait>('Trot');
   const [tabHidden, setTabHidden] = useState(false);
+  const [timePreset, setTimePreset] = useState<TimeOfDayPreset>('auto');
+  const [weatherMode, setWeatherMode] = useState<WeatherKind>('auto');
+  const [atmosMenuOpen, setAtmosMenuOpen] = useState(false);
+  const [hudAtmos, setHudAtmos] = useState({
+    timeLabel: 'Morning',
+    weatherLabel: 'Clear Sky',
+    windKmh: 15,
+  });
   const [assetReport, setAssetReport] = useState<HorseAssetReport>({
     source: 'loading',
     url: '/models/nylarion-horse-preview.glb',
@@ -326,6 +431,12 @@ export const PlanetScene: React.FC = () => {
   const sunDirWorldRef = useRef<THREE.Vector3>(new THREE.Vector3(0.45, 0.72, 0.52).normalize());
   const keyLightRef = useRef<THREE.DirectionalLight | null>(null);
   const fillLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const ambientLightRef = useRef<THREE.AmbientLight | null>(null);
+  const hemiLightRef = useRef<THREE.HemisphereLight | null>(null);
+  const fogRef = useRef<THREE.FogExp2 | null>(null);
+  const envCtrlRef = useRef<PlanetEnvControllerState>(createInitialEnvControllerState());
+  const envSnapshotRef = useRef<PlanetEnvironmentSnapshot>(envCtrlRef.current.snapshot);
+  const lastHudSigRef = useRef('');
 
   const liveStateRef = useRef<SphericalHorseLiveState>({
     dir: horseDirStableRef.current,
@@ -444,7 +555,9 @@ export const PlanetScene: React.FC = () => {
           camera={{ position: [0, 4, 9], fov: 48, near: 0.35, far: 9500 }}
           className="!absolute inset-0 w-full h-full"
         >
-          <ambientLight intensity={0.86} color="#edf2fa" />
+          <fogExp2 ref={fogRef} attach="fog" args={['#4f7ea6', 0.00038]} />
+          <ambientLight ref={ambientLightRef} intensity={0.86} color="#edf2fa" />
+          <hemisphereLight ref={hemiLightRef} args={['#8ec8ff', '#2a3a26', 0.55]} />
           <directionalLight
             ref={keyLightRef}
             position={[2200, 3100, 2600]}
@@ -479,7 +592,16 @@ export const PlanetScene: React.FC = () => {
             liveStateRef={liveStateRef}
             renderOriginRef={renderOriginRef}
             paused={paused}
-            onHoofStep={(intensity) => playHoofStep(intensity)}
+            onHoofStep={(intensity) => {
+              const d = liveStateRef.current.dir;
+              const surf = samplePlanetSurface(d.x, d.y, d.z);
+              let surfaceType: HoofSurfaceType = 'grass';
+              if (surf.height < 0.25) surfaceType = 'water';
+              else if (surf.biomes.frozen > 0.45) surfaceType = 'snow';
+              else if (surf.biomes.desert > 0.45 || surf.biomes.beachSand > 0.4) surfaceType = 'sand';
+              else if (surf.biomes.mountainRock > 0.45) surfaceType = 'stone';
+              playHoofStep(intensity, surfaceType);
+            }}
             onAssetReady={setAssetReport}
           />
 
@@ -488,6 +610,8 @@ export const PlanetScene: React.FC = () => {
             orbitGlobe={orbitGlobe}
             exploreMode={exploreMode}
             quality={quality}
+            timePreset={timePreset}
+            weatherMode={weatherMode}
             camStateRef={camStateRef}
             liveStateRef={liveStateRef}
             renderOriginRef={renderOriginRef}
@@ -495,21 +619,51 @@ export const PlanetScene: React.FC = () => {
             sunDirWorldRef={sunDirWorldRef}
             keyLightRef={keyLightRef}
             fillLightRef={fillLightRef}
+            ambientLightRef={ambientLightRef}
+            hemiLightRef={hemiLightRef}
+            fogRef={fogRef}
+            envCtrlRef={envCtrlRef}
+            envSnapshotRef={envSnapshotRef}
+            onThunder={(intensity) => playThunder(intensity)}
+            onEnvUiSync={(env, coastalProximity) => {
+              setEnvironmentState({
+                region: liveStateRef.current.activeRegion,
+                dayFactor: env.dayFactor,
+                windStrength: env.windStrength01,
+                rainIntensity: env.rainIntensity,
+                snowIntensity: env.snowIntensity,
+                sandstormIntensity: env.sandstormIntensity,
+                coastalProximity,
+                orbitGlobe,
+              });
+              const windKmh = Math.round(env.windSpeedMs * 3.6);
+              const sig = `${env.timeLabel}|${env.weatherLabel}|${windKmh}`;
+              if (sig !== lastHudSigRef.current) {
+                lastHudSigRef.current = sig;
+                setHudAtmos({
+                  timeLabel: env.timeLabel,
+                  weatherLabel: env.weatherLabel,
+                  windKmh,
+                });
+              }
+            }}
             paused={paused}
           />
 
           <PlanetAtmosphere
             quality={quality}
-            skyTopColor={cfg.skyTop}
             orbitGlobe={orbitGlobe}
             activeRegion={liveStateRef.current.activeRegion}
             renderOriginRef={renderOriginRef}
+            envSnapshotRef={envSnapshotRef}
+            paused={paused}
           />
           <PlanetTerrainMesh
             quality={quality}
             orbitGlobe={orbitGlobe}
             renderOriginRef={renderOriginRef}
             camWorld64Ref={camWorld64Ref}
+            envSnapshotRef={envSnapshotRef}
           />
           <SphericalOceanMesh
             quality={quality}
@@ -518,6 +672,7 @@ export const PlanetScene: React.FC = () => {
             camWorld64Ref={camWorld64Ref}
             paused={paused}
             sunDirWorldRef={sunDirWorldRef}
+            envSnapshotRef={envSnapshotRef}
           />
 
           <PlanetPropInstances
@@ -526,9 +681,11 @@ export const PlanetScene: React.FC = () => {
             activeRegion={region}
             orbitGlobe={orbitGlobe}
             startLoading={assetReport.source !== 'loading'}
+            paused={paused}
             renderOriginRef={renderOriginRef}
             camWorld64Ref={camWorld64Ref}
             horseDirRef={horseDirStableRef}
+            envSnapshotRef={envSnapshotRef}
           />
         </Canvas>
         );
@@ -552,7 +709,7 @@ export const PlanetScene: React.FC = () => {
           const km = (s.distanceTraveledM / 1000).toFixed(2);
           return `${lat >= 0 ? `${lat.toFixed(1)}°N` : `${(-lat).toFixed(1)}°S`}, ${
             lon >= 0 ? `${lon.toFixed(1)}°E` : `${(-lon).toFixed(1)}°W`
-          } · Elev ${elev}m · ${km}km`;
+          } · Elev ${elev}m · ${km}km · ${envSnapshotRef.current.timeLabel} (${envSnapshotRef.current.weatherLabel})`;
         }}
       />
 
@@ -564,8 +721,13 @@ export const PlanetScene: React.FC = () => {
               <span className="px-2.5 py-0.5 rounded-full bg-gold/15 border border-gold/40 font-sub text-[10px] sm:text-[11px] font-bold tracking-[0.22em] uppercase text-gold">
                 {orbitGlobe ? 'ORBITAL PLANET VIEW · 20 KM GLOBE' : cfg.code}
               </span>
-              <span className="hidden sm:inline [@media(max-height:500px)]:hidden font-sub text-xs tracking-[0.18em] uppercase text-cyan-mist">
-                {cfg.subtitle}
+              <span
+                data-testid="planet-atmos-badge"
+                className="px-2 py-0.5 rounded-full bg-cyan-electric/10 border border-cyan-electric/35 font-sub text-[10px] font-semibold tracking-[0.14em] uppercase text-cyan-mist [@media(max-height:500px)]:hidden"
+              >
+                {orbitGlobe
+                  ? 'Orbital Cycle'
+                  : `${hudAtmos.timeLabel} · ${hudAtmos.weatherLabel} · ${hudAtmos.windKmh} km/h`}
               </span>
             </div>
             <h1 className="font-display text-xl sm:text-4xl [@media(max-height:500px)]:text-lg font-bold ny-heading-gradient tracking-wide sm:min-h-[2.25rem]">
@@ -666,6 +828,74 @@ export const PlanetScene: React.FC = () => {
               {orbitGlobe ? 'Land' : 'Orbit'}
             </button>
           </div>
+          <div className="pt-0.5 flex items-center justify-between gap-2 border-t border-slate-800/80 [@media(max-height:500px)]:hidden">
+            <button
+              type="button"
+              onClick={() => setAtmosMenuOpen((v) => !v)}
+              aria-expanded={atmosMenuOpen}
+              aria-label="Atmosphere and weather controls"
+              className={`w-full py-1 px-2 rounded text-[10px] font-sub font-bold tracking-[0.16em] uppercase border flex items-center justify-center gap-1.5 transition ${
+                atmosMenuOpen
+                  ? 'bg-cyan-electric/20 border-cyan-electric/60 text-cyan-mist'
+                  : 'bg-midnight/70 border-slate-700/80 text-slate-300 hover:border-cyan-electric/45 hover:text-cyan-mist'
+              }`}
+            >
+              <CloudSun className="w-3.5 h-3.5 text-gold" />
+              Sky &amp; Weather
+            </button>
+          </div>
+          {atmosMenuOpen && (
+            <div
+              role="region"
+              aria-label="Atmosphere and weather presets"
+              className="pt-2 border-t border-slate-800/80 space-y-2"
+            >
+              <div>
+                <span className="block font-sub text-[9px] tracking-[0.2em] uppercase text-gold mb-1">
+                  Solar Time
+                </span>
+                <div className="grid grid-cols-5 gap-1">
+                  {(['auto', 'dawn', 'day', 'sunset', 'night'] as TimeOfDayPreset[]).map((tp) => (
+                    <button
+                      key={tp}
+                      type="button"
+                      onClick={() => setTimePreset(tp)}
+                      className={`py-1 rounded text-[10px] font-sub font-bold uppercase transition ${
+                        timePreset === tp
+                          ? 'bg-gold text-obsidian'
+                          : 'bg-midnight/85 text-slate-300 border border-slate-700/70 hover:border-gold/50'
+                      }`}
+                    >
+                      {tp}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <span className="block font-sub text-[9px] tracking-[0.2em] uppercase text-cyan-mist mb-1">
+                  Regional Weather
+                </span>
+                <div className="grid grid-cols-4 gap-1">
+                  {(['auto', 'clear', 'mist', 'rain', 'storm', 'snow', 'sandstorm', 'fog'] as WeatherKind[]).map(
+                    (wk) => (
+                      <button
+                        key={wk}
+                        type="button"
+                        onClick={() => setWeatherMode(wk)}
+                        className={`py-1 rounded text-[9px] font-sub font-bold uppercase transition ${
+                          weatherMode === wk
+                            ? 'bg-cyan-electric text-obsidian'
+                            : 'bg-midnight/85 text-slate-300 border border-slate-700/70 hover:border-cyan-electric/50'
+                        }`}
+                      >
+                        {wk === 'sandstorm' ? 'Dust' : wk}
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

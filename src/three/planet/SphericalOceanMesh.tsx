@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { GraphicsQuality } from '../../types/studio';
+import type { PlanetEnvironmentSnapshot } from './planetEnvironment';
 import { cubeFaceUvToSphereDir, PLANET_SEA_RADIUS, samplePlanetSurface } from './planetMath';
 import { PLANET_QUALITY_PROFILES } from './planetQuality';
 import { evaluateQuadtreeLeaves, type QuadtreeNodeSpec } from './planetQuadtree';
@@ -13,6 +14,7 @@ interface Props {
   camWorld64Ref: React.MutableRefObject<THREE.Vector3>;
   paused?: boolean;
   sunDirWorldRef: React.MutableRefObject<THREE.Vector3>;
+  envSnapshotRef: React.MutableRefObject<PlanetEnvironmentSnapshot>;
 }
 
 const cachedOceanIndices = new Map<number, Uint16Array>();
@@ -39,6 +41,7 @@ const OCEAN_VERTEX_SHADER = `
   attribute vec3 aSphereDir;
   attribute vec3 aSeaPosLocal;
   uniform float uTime;
+  uniform float uWindStrength;
   varying vec3 vCamRelPosW;
   varying vec3 vDirW;
   varying float vDepthW;
@@ -48,11 +51,13 @@ const OCEAN_VERTEX_SHADER = `
     vec3 dir = normalize(aSphereDir);
     float deepMask = smoothstep(0.0, 4.5, max(0.0, aWaterDepth));
 
-    // Seamless 3D spherical swells calibrated to 10,000 m sphere (~22m - 48m wavelengths)
-    float w1 = sin(dot(dir, vec3(0.72, 0.28, 0.63)) * 1450.0 + uTime * 1.45);
-    float w2 = cos(dot(dir, vec3(-0.54, 0.61, 0.58)) * 2100.0 - uTime * 1.85);
-    float w3 = sin(dot(dir, vec3(0.18, -0.78, 0.60)) * 3200.0 + uTime * 2.25);
-    float wave = (w1 * 0.22 + w2 * 0.14 + w3 * 0.08) * (0.18 + 0.82 * deepMask);
+    // Seamless 3D spherical swells calibrated to 10,000 m sphere + wind-driven storm chop
+    float stormAmp = 0.85 + uWindStrength * 0.95;
+    float spd = 1.0 + uWindStrength * 0.55;
+    float w1 = sin(dot(dir, vec3(0.72, 0.28, 0.63)) * 1450.0 + uTime * 1.45 * spd);
+    float w2 = cos(dot(dir, vec3(-0.54, 0.61, 0.58)) * 2100.0 - uTime * 1.85 * spd);
+    float w3 = sin(dot(dir, vec3(0.18, -0.78, 0.60)) * 3200.0 + uTime * 2.25 * spd);
+    float wave = (w1 * 0.22 + w2 * 0.14 + w3 * 0.08) * stormAmp * (0.18 + 0.82 * deepMask);
 
     vec3 displacedLocal = aSeaPosLocal + dir * wave;
     vec4 viewRel = modelMatrix * vec4(displacedLocal, 1.0);
@@ -69,6 +74,12 @@ const OCEAN_FRAGMENT_SHADER = `
   uniform float uTime;
   uniform vec3 uSunDir;
   uniform float uSimpleOcean;
+  uniform vec3 uSkyColor;
+  uniform vec3 uSunColor;
+  uniform vec3 uFogColor;
+  uniform float uFogDensity;
+  uniform float uDayFactor;
+  uniform float uWindStrength;
   varying vec3 vCamRelPosW;
   varying vec3 vDirW;
   varying float vDepthW;
@@ -78,40 +89,48 @@ const OCEAN_FRAGMENT_SHADER = `
     if (vDepthW < -0.15) discard;
 
     vec3 radial = normalize(vDirW);
-    vec3 viewDir = normalize(cameraPosition - vCamRelPosW);
+    vec3 toCam = cameraPosition - vCamRelPosW;
+    float camDist = length(toCam);
+    vec3 viewDir = toCam / max(0.0001, camDist);
 
     vec3 surfN = radial;
     float rA = 0.0;
     if (uSimpleOcean < 0.5) {
-      // High-frequency crisp sunlit wave ripples (unit-sphere seam/pole free)
-      rA = sin(dot(radial, vec3(0.80, -0.35, 0.48)) * 16500.0 + uTime * 2.2);
-      float rB = cos(dot(radial, vec3(-0.40, 0.72, 0.56)) * 21500.0 - uTime * 2.7);
-      surfN = normalize(radial + vec3(rA * 0.045, rB * 0.04, (rA - rB) * 0.035));
+      rA = sin(dot(radial, vec3(0.80, -0.35, 0.48)) * 16500.0 + uTime * (2.2 + uWindStrength));
+      float rB = cos(dot(radial, vec3(-0.40, 0.72, 0.56)) * 21500.0 - uTime * (2.7 + uWindStrength));
+      float ripAmp = 1.0 + uWindStrength * 0.65;
+      surfN = normalize(radial + vec3(rA * 0.045 * ripAmp, rB * 0.04 * ripAmp, (rA - rB) * 0.035 * ripAmp));
     }
 
     float depth = max(0.0, vDepthW);
-    vec3 abyssCol = vec3(0.022, 0.095, 0.24);
-    vec3 midSeaCol = vec3(0.045, 0.24, 0.44);
-    vec3 coralShallowCol = vec3(0.09, 0.54, 0.66);
+    vec3 abyssCol = mix(vec3(0.008, 0.025, 0.075), vec3(0.022, 0.095, 0.24), uDayFactor);
+    vec3 midSeaCol = mix(vec3(0.015, 0.065, 0.14), vec3(0.045, 0.24, 0.44), uDayFactor);
+    vec3 coralShallowCol = mix(vec3(0.03, 0.14, 0.22), vec3(0.09, 0.54, 0.66), uDayFactor);
 
     float shallowT = (1.0 - smoothstep(0.25, 6.5, depth)) * 0.82;
     float midT = 1.0 - smoothstep(4.5, 42.0, depth);
     vec3 waterCol = mix(abyssCol, midSeaCol, midT);
     waterCol = mix(waterCol, coralShallowCol, shallowT);
 
-    float fresnel = pow(1.0 - max(0.0, dot(viewDir, surfN)), 3.2);
-    vec3 skyReflect = vec3(0.28, 0.62, 0.92);
-    waterCol = mix(waterCol, skyReflect, fresnel * 0.52);
+    float fresnel = pow(max(0.0, 1.0 - max(0.0, dot(viewDir, surfN))), 3.2);
+    vec3 skyReflect = mix(vec3(0.08, 0.18, 0.34), uSkyColor * 1.15, 0.75);
+    waterCol = mix(waterCol, skyReflect, fresnel * 0.56);
 
     vec3 sunD = normalize(uSunDir);
     vec3 halfV = normalize(sunD + viewDir);
-    float spec = pow(max(0.0, dot(surfN, halfV)), 96.0);
-    float crestGlint = smoothstep(0.16, 0.36, vWaveH) * 0.14;
-    waterCol += vec3(1.0, 0.95, 0.82) * (spec * 1.15 + crestGlint);
+    float spec = pow(max(0.0, dot(surfN, halfV)), 84.0);
+    float crestGlint = smoothstep(0.16, 0.42, vWaveH) * (0.14 + uWindStrength * 0.14);
+    waterCol += uSunColor * (spec * (0.55 + 0.7 * uDayFactor) + crestGlint);
 
-    float foamPulse = 0.5 + 0.5 * sin(depth * 7.5 - uTime * 2.9 + rA * 1.4);
+    float foamPulse = 0.5 + 0.5 * sin(depth * 7.5 - uTime * (2.9 + uWindStrength) + rA * 1.4);
     float shoreFoam = (1.0 - smoothstep(0.04, 1.15, depth)) * (0.4 + 0.6 * foamPulse);
-    waterCol = mix(waterCol, vec3(0.90, 0.97, 1.0), clamp(shoreFoam * 0.82, 0.0, 0.88));
+    vec3 foamCol = mix(vec3(0.45, 0.58, 0.75), vec3(0.92, 0.97, 1.0), uDayFactor);
+    waterCol = mix(waterCol, foamCol, clamp(shoreFoam * 0.82, 0.0, 0.88));
+
+    if (uFogDensity > 0.00001) {
+      float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * camDist * camDist);
+      waterCol = mix(waterCol, uFogColor, clamp(fogFactor, 0.0, 1.0));
+    }
 
     float alpha = clamp(0.62 + smoothstep(0.0, 7.5, depth) * 0.34 + shoreFoam * 0.2, 0.54, 0.96);
     gl_FragColor = vec4(waterCol, alpha);
@@ -190,11 +209,18 @@ export const SphericalOceanMesh: React.FC<Props> = ({
   camWorld64Ref,
   paused = false,
   sunDirWorldRef,
+  envSnapshotRef,
 }) => {
   const prof = PLANET_QUALITY_PROFILES[quality];
   const timeUniform = useMemo(() => ({ value: 0 }), []);
   const sunUniform = useMemo(() => ({ value: new THREE.Vector3(0.4, 0.7, 0.6).normalize() }), []);
   const simpleUniform = useMemo(() => ({ value: 0 }), []);
+  const skyUniform = useMemo(() => ({ value: new THREE.Color('#6ba6d8') }), []);
+  const sunColorUniform = useMemo(() => ({ value: new THREE.Color('#fff4d8') }), []);
+  const fogColorUniform = useMemo(() => ({ value: new THREE.Color('#4f7ea6') }), []);
+  const fogDensityUniform = useMemo(() => ({ value: 0.00038 }), []);
+  const dayFactorUniform = useMemo(() => ({ value: 1 }), []);
+  const windStrengthUniform = useMemo(() => ({ value: 0.25 }), []);
 
   useEffect(() => {
     simpleUniform.value = prof.oceanSimpleShading || orbitGlobe ? 1 : 0;
@@ -207,13 +233,29 @@ export const SphericalOceanMesh: React.FC<Props> = ({
           uTime: timeUniform,
           uSunDir: sunUniform,
           uSimpleOcean: simpleUniform,
+          uSkyColor: skyUniform,
+          uSunColor: sunColorUniform,
+          uFogColor: fogColorUniform,
+          uFogDensity: fogDensityUniform,
+          uDayFactor: dayFactorUniform,
+          uWindStrength: windStrengthUniform,
         },
         vertexShader: OCEAN_VERTEX_SHADER,
         fragmentShader: OCEAN_FRAGMENT_SHADER,
         transparent: true,
         depthWrite: false,
       }),
-    [timeUniform, sunUniform, simpleUniform]
+    [
+      timeUniform,
+      sunUniform,
+      simpleUniform,
+      skyUniform,
+      sunColorUniform,
+      fogColorUniform,
+      fogDensityUniform,
+      dayFactorUniform,
+      windStrengthUniform,
+    ]
   );
 
   const cacheRef = useRef<Map<string, BuiltOceanTile | null>>(new Map());
@@ -247,7 +289,14 @@ export const SphericalOceanMesh: React.FC<Props> = ({
     if (!paused) {
       timeUniform.value += Math.min(rawDelta, 0.05);
     }
-    sunUniform.value.copy(sunDirWorldRef.current).normalize();
+    const env = envSnapshotRef.current;
+    sunUniform.value.copy(orbitGlobe ? env.planetSunDir : sunDirWorldRef.current).normalize();
+    skyUniform.value.copy(env.skyHorizonColor);
+    sunColorUniform.value.copy(env.sunDiscColor);
+    fogColorUniform.value.copy(env.fogColor);
+    fogDensityUniform.value = orbitGlobe ? 0 : env.fogDensity;
+    dayFactorUniform.value = orbitGlobe ? 0.92 : env.dayFactor;
+    windStrengthUniform.value = orbitGlobe ? 0.25 : env.windStrength01;
 
     const dt = Math.min(rawDelta, 0.08);
     evalTimerRef.current += dt;
