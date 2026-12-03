@@ -352,6 +352,28 @@ def brighten_glacier_ice_texture() -> None:
         Image.fromarray(np.clip(graded, 0, 255).astype(np.uint8), "RGB").save(p, quality=85, optimize=True)
 
 
+def lift_dark_foliage_textures() -> None:
+    """Prevent overly dark albedo scans on arid desert brush and coastal palms from silhouetting against bright terrain."""
+    adjustments = [
+        ("wild_rooibos_bush_diff_1k.jpg", (1.95, 1.90, 1.65), (34.0, 28.0, 18.0)),
+        ("island_tree_02_leaves_diff_1k.jpg", (1.80, 1.95, 1.55), (20.0, 32.0, 14.0)),
+    ]
+    for fname, mul, add in adjustments:
+        p = PLANET_MODEL_TEX / fname
+        if not p.exists():
+            continue
+        arr = np.array(Image.open(p).convert("RGB"), dtype=np.float32)
+        graded = np.stack(
+            [
+                arr[..., 0] * mul[0] + add[0],
+                arr[..., 1] * mul[1] + add[1],
+                arr[..., 2] * mul[2] + add[2],
+            ],
+            axis=-1,
+        )
+        Image.fromarray(np.clip(graded, 0, 255).astype(np.uint8), "RGB").save(p, quality=85, optimize=True)
+
+
 def build_glacier_and_desert_composites(manifest: List[Dict]) -> None:
     """Create sculpted glacier spire, coral mound & desert sandstone temple ruin from real Poly Haven meshes & CC0 PBRs."""
     # Copy Terrain/Material PBRs into PLANET_MODEL_TEX for self-contained GLB references
@@ -558,6 +580,7 @@ def main() -> None:
     print("\n=== 3. Building Derived Frozen & Reef Biome GLBs from Real CC0 Meshes ===")
     build_snow_pine_variant(manifest)
     build_glacier_and_desert_composites(manifest)
+    lift_dark_foliage_textures()
 
     (ROOT / "docs" / "planet-exported-assets.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 

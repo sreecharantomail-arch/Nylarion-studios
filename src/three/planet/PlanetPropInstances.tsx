@@ -4,14 +4,17 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { GraphicsQuality } from '../../types/studio';
 import {
+  getActivePropCells,
   PLANET_ASSET_PATHS,
   PLANET_SEA_RADIUS,
   type PlanetAssetKey,
+  type PlanetMacroLayout,
   type PlanetPropPlacement,
   type PlanetRegionId,
-  type PlanetWorldLayout,
   samplePlanetNormal,
   samplePlanetSurface,
+  samplePropCellPlacements,
+  type StreamingCellDescriptor,
 } from './planetMath';
 
 interface LoadedPrim {
@@ -23,14 +26,16 @@ type LoadedAssetMap = Partial<Record<PlanetAssetKey, LoadedPrim[]>>;
 
 const PRIORITY_GROUPS: Record<PlanetRegionId, PlanetAssetKey[]> = {
   'forest-royal': [
+    'royal_tower',
+    'royal_gate_wall',
+    'royal_wall_thick',
+    'royal_horse_statue',
+    'royal_gothic_statue',
     'forest_pine',
     'forest_fir',
     'forest_jacaranda',
     'forest_fern',
     'forest_shrub',
-    'royal_tower',
-    'royal_horse_statue',
-    'royal_gothic_statue',
     'ancient_fort_gate',
     'ancient_fort_wall',
     'ancient_ruin_01',
@@ -39,12 +44,12 @@ const PRIORITY_GROUPS: Record<PlanetRegionId, PlanetAssetKey[]> = {
     'harbor_ship',
   ],
   'desert-dunes': [
-    'desert_quiver_tree',
+    'desert_ruin_gate',
     'desert_cliff',
+    'desert_quiver_tree',
     'desert_boulder',
     'desert_scrub_bush',
     'desert_dry_bush',
-    'desert_ruin_gate',
     'oasis_palm',
     'oasis_fern',
   ],
@@ -55,15 +60,15 @@ const PRIORITY_GROUPS: Record<PlanetRegionId, PlanetAssetKey[]> = {
     'mountain_boulder',
   ],
   'sapphire-ocean': [
-    'coastal_cliff',
-    'coastal_cliff_arch',
-    'coastal_reef_shelf',
+    'harbor_pier',
+    'harbor_ship',
     'coastal_island_tree',
+    'coastal_reef_shelf',
     'coastal_reef_rock',
     'coastal_coral_cluster',
     'coastal_shell',
-    'harbor_pier',
-    'harbor_ship',
+    'coastal_cliff',
+    'coastal_cliff_arch',
     'oasis_fern',
   ],
   'mountain-caverns': [
@@ -72,12 +77,13 @@ const PRIORITY_GROUPS: Record<PlanetRegionId, PlanetAssetKey[]> = {
     'mountain_root_arch',
     'mountain_crag',
     'mountain_boulder',
+    'forest_pine',
   ],
 };
 
 const ALL_PLANET_KEYS = Object.keys(PLANET_ASSET_PATHS) as PlanetAssetKey[];
 
-const DETAIL_LOD_KEYS = new Set<PlanetAssetKey>([
+const DETAIL_KEYS = new Set<PlanetAssetKey>([
   'forest_fern',
   'forest_shrub',
   'desert_scrub_bush',
@@ -90,11 +96,27 @@ const DETAIL_LOD_KEYS = new Set<PlanetAssetKey>([
   'mountain_boulder',
 ]);
 
+const ORBIT_MACRO_KEYS = new Set<PlanetAssetKey>([
+  'royal_tower',
+  'royal_gate_wall',
+  'royal_wall_thick',
+  'ancient_fort_gate',
+  'ancient_fort_wall',
+  'desert_ruin_gate',
+  'mountain_massif',
+  'frozen_glacier_spire',
+  'harbor_ship',
+]);
+
+const MAX_STREAM_INSTANCES_PER_KEY = 360;
+const _camFwdVec = new THREE.Vector3();
+const _toPropVec = new THREE.Vector3();
+
 function tunePlanetPropMaterial(mat: THREE.Material, assetKey: PlanetAssetKey): void {
   const std = mat as THREE.MeshStandardMaterial;
   if (!std.isMeshStandardMaterial) return;
   const nm = (std.name || '').toLowerCase();
-  std.envMapIntensity = assetKey === 'frozen_glacier_spire' ? 0.35 : 0.10;
+  std.envMapIntensity = assetKey === 'frozen_glacier_spire' ? 0.35 : 0.08;
   if (
     nm.includes('leaf') ||
     nm.includes('leaves') ||
@@ -115,10 +137,9 @@ function tunePlanetPropMaterial(mat: THREE.Material, assetKey: PlanetAssetKey): 
   } else if (assetKey === 'frozen_glacier_spire') {
     std.roughness = 0.24;
     std.metalness = 0.08;
-  } else if (assetKey === 'desert_quiver_tree') {
-    std.roughness = 0.96;
+  } else if (assetKey === 'desert_quiver_tree' || assetKey === 'desert_dry_bush') {
+    std.roughness = 0.94;
     std.metalness = 0.0;
-    std.envMapIntensity = 0.03;
     std.roughnessMap = null;
   } else {
     std.roughness = Math.max(std.roughness ?? 0.82, 0.72);
@@ -128,138 +149,354 @@ function tunePlanetPropMaterial(mat: THREE.Material, assetKey: PlanetAssetKey): 
 
 const UP = new THREE.Vector3(0, 1, 0);
 
-function buildPlacementMatrices(assetKey: PlanetAssetKey, list: PlanetPropPlacement[]): THREE.Matrix4[] {
-  const qUp = new THREE.Quaternion();
-  const qYaw = new THREE.Quaternion();
-  const vPos = new THREE.Vector3();
-  const vScale = new THREE.Vector3();
-  const vAxis = new THREE.Vector3();
-  const nSlope = new THREE.Vector3();
-
-  return list.map((p) => {
-    vAxis.set(p.dir[0], p.dir[1], p.dir[2]).normalize();
-    const radius =
-      assetKey === 'harbor_ship'
-        ? PLANET_SEA_RADIUS - 0.1 + p.heightOffset
-        : samplePlanetSurface(vAxis.x, vAxis.y, vAxis.z).radius + p.heightOffset;
-    vPos.copy(vAxis).multiplyScalar(radius);
-
-    if (p.alignToSlope) {
-      samplePlanetNormal(vAxis.x, vAxis.y, vAxis.z, nSlope);
-      nSlope.lerp(vAxis, 0.35).normalize();
-      qUp.setFromUnitVectors(UP, nSlope);
-    } else {
-      qUp.setFromUnitVectors(UP, vAxis);
-    }
-    qYaw.setFromAxisAngle(UP, p.yaw);
-    qUp.multiply(qYaw);
-
-    vScale.setScalar(p.scale);
-    return new THREE.Matrix4().compose(vPos, qUp, vScale);
-  });
+interface PreparedWorldItem {
+  worldPos64: THREE.Vector3;
+  quat: THREE.Quaternion;
+  scaleVec: THREE.Vector3;
+  isShadowCaster: boolean;
 }
 
-const SphereInstancedPrim: React.FC<{
-  geometry: THREE.BufferGeometry;
-  material: THREE.Material;
-  matrices: THREE.Matrix4[];
-  castShadow: boolean;
-  receiveShadow: boolean;
-}> = ({ geometry, material, matrices, castShadow, receiveShadow }) => {
-  const ref = useRef<THREE.InstancedMesh>(null);
+function computePlacementTransform(assetKey: PlanetAssetKey, p: PlanetPropPlacement): PreparedWorldItem {
+  const vAxis = new THREE.Vector3(p.dir[0], p.dir[1], p.dir[2]).normalize();
+  const radius =
+    assetKey === 'harbor_ship'
+      ? PLANET_SEA_RADIUS - 0.15 + p.heightOffset
+      : samplePlanetSurface(vAxis.x, vAxis.y, vAxis.z).radius + p.heightOffset;
+  const worldPos64 = vAxis.clone().multiplyScalar(radius);
 
-  useEffect(() => {
-    const mesh = ref.current;
-    if (!mesh || matrices.length === 0) return;
-    const baseSphere = geometry.boundingSphere ?? (geometry.computeBoundingSphere(), geometry.boundingSphere!);
-    const box = new THREE.Box3();
-    const pos = new THREE.Vector3();
-    const quat = new THREE.Quaternion();
-    const scl = new THREE.Vector3();
-    for (let i = 0; i < matrices.length; i++) {
-      mesh.setMatrixAt(i, matrices[i]);
-      matrices[i].decompose(pos, quat, scl);
-      const r = baseSphere.radius * Math.max(scl.x, scl.y, scl.z, 1);
-      const c = baseSphere.center.clone().applyQuaternion(quat).multiply(scl).add(pos);
-      box.expandByPoint(new THREE.Vector3(c.x - r, c.y - r, c.z - r));
-      box.expandByPoint(new THREE.Vector3(c.x + r, c.y + r, c.z + r));
+  const qUp = new THREE.Quaternion();
+  if (p.alignToSlope) {
+    const nSlope = samplePlanetNormal(vAxis.x, vAxis.y, vAxis.z);
+    nSlope.lerp(vAxis, 0.35).normalize();
+    qUp.setFromUnitVectors(UP, nSlope);
+  } else {
+    qUp.setFromUnitVectors(UP, vAxis);
+  }
+  const qYaw = new THREE.Quaternion().setFromAxisAngle(UP, p.yaw);
+  qUp.multiply(qYaw);
+
+  return {
+    worldPos64,
+    quat: qUp,
+    scaleVec: new THREE.Vector3(p.scale, p.scale, p.scale),
+    isShadowCaster: !DETAIL_KEYS.has(assetKey),
+  };
+}
+
+/**
+ * Tier 1 Macro Landmarks (~95 signature world structures rendered out to 4,200 m / orbit mode).
+ * Updates visible instance positions directly in Float64 -> Float32 relative to renderOrigin per frame.
+ */
+const MacroInstancedGroup: React.FC<{
+  assetKey: PlanetAssetKey;
+  prims: LoadedPrim[];
+  placements: PlanetPropPlacement[];
+  orbitGlobe: boolean;
+  quality: GraphicsQuality;
+  renderOriginRef: React.MutableRefObject<THREE.Vector3>;
+  camWorld64Ref: React.MutableRefObject<THREE.Vector3>;
+}> = ({ assetKey, prims, placements, orbitGlobe, quality, renderOriginRef, camWorld64Ref }) => {
+  const prepared = useMemo(
+    () => placements.map((p) => computePlacementTransform(assetKey, p)),
+    [assetKey, placements]
+  );
+
+  const meshRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const tmpMat = useMemo(() => new THREE.Matrix4(), []);
+  const tmpPos = useMemo(() => new THREE.Vector3(), []);
+
+  useFrame(() => {
+    if (prepared.length === 0) return;
+    if (orbitGlobe && !ORBIT_MACRO_KEYS.has(assetKey)) {
+      for (let pi = 0; pi < prims.length; pi++) {
+        const m = meshRefs.current[pi];
+        if (m && m.count !== 0) m.count = 0;
+      }
+      return;
     }
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.boundingSphere = new THREE.Sphere();
-    box.getBoundingSphere(mesh.boundingSphere);
-  }, [geometry, matrices]);
+    const origin = renderOriginRef.current;
+    const cam64 = camWorld64Ref.current;
+    const maxDist = orbitGlobe ? 32000 : 1200;
+    let visibleCount = 0;
 
-  if (matrices.length === 0) return null;
+    for (let i = 0; i < prepared.length; i++) {
+      const it = prepared[i];
+      if (it.worldPos64.distanceTo(cam64) > maxDist) continue;
+      tmpPos.set(
+        it.worldPos64.x - origin.x,
+        it.worldPos64.y - origin.y,
+        it.worldPos64.z - origin.z
+      );
+      tmpMat.compose(tmpPos, it.quat, it.scaleVec);
+      for (let pi = 0; pi < prims.length; pi++) {
+        const m = meshRefs.current[pi];
+        if (m) m.setMatrixAt(visibleCount, tmpMat);
+      }
+      visibleCount++;
+    }
+
+    for (let pi = 0; pi < prims.length; pi++) {
+      const m = meshRefs.current[pi];
+      if (m) {
+        m.count = visibleCount;
+        m.instanceMatrix.needsUpdate = true;
+      }
+    }
+  });
+
+  if (prepared.length === 0) return null;
 
   return (
-    <instancedMesh
-      ref={ref}
-      args={[geometry, material, matrices.length]}
-      castShadow={castShadow}
-      receiveShadow={receiveShadow}
-      frustumCulled={true}
-    />
+    <group name={`Macro_${assetKey}`}>
+      {prims.map((prim, idx) => (
+        <instancedMesh
+          key={idx}
+          ref={(el) => {
+            meshRefs.current[idx] = el;
+          }}
+          args={[prim.geometry, prim.material, prepared.length]}
+          castShadow={quality !== 'low' && !orbitGlobe && !DETAIL_KEYS.has(assetKey)}
+          receiveShadow={quality !== 'low' && !orbitGlobe}
+          frustumCulled={false}
+        />
+      ))}
+    </group>
   );
 };
 
-const SectorGroup: React.FC<{
-  sectorCenter: THREE.Vector3;
-  children: React.ReactNode;
-}> = ({ sectorCenter, children }) => {
-  const ref = useRef<THREE.Group>(null);
-  const camDir = useMemo(() => new THREE.Vector3(), []);
+interface BuiltPropCell {
+  id: string;
+  byKey: Partial<Record<PlanetAssetKey, PreparedWorldItem[]>>;
+}
+
+function buildCellWorldItems(
+  cell: StreamingCellDescriptor,
+  densityFactor: number
+): BuiltPropCell {
+  const { placements } = samplePropCellPlacements(cell, densityFactor);
+  const byKey: Partial<Record<PlanetAssetKey, PreparedWorldItem[]>> = {};
+
+  for (const [k, list] of Object.entries(placements)) {
+    const key = k as PlanetAssetKey;
+    if (!list || list.length === 0) continue;
+    byKey[key] = list.map((p) => computePlacementTransform(key, p));
+  }
+
+  return { id: cell.id, byKey };
+}
+
+/**
+ * Single batched per-asset InstancedMesh pool across all active streaming cells.
+ * Cuts ~340 cell-split draw calls down to 1 draw call per primitive and frustum/distance culls cleanly.
+ */
+const BatchedStreamingAssetGroup: React.FC<{
+  assetKey: PlanetAssetKey;
+  prims: LoadedPrim[];
+  activeCells: BuiltPropCell[];
+  quality: GraphicsQuality;
+  renderOriginRef: React.MutableRefObject<THREE.Vector3>;
+  camWorld64Ref: React.MutableRefObject<THREE.Vector3>;
+}> = ({ assetKey, prims, activeCells, quality, renderOriginRef, camWorld64Ref }) => {
+  const meshRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const tmpMat = useMemo(() => new THREE.Matrix4(), []);
+  const tmpPos = useMemo(() => new THREE.Vector3(), []);
 
   useFrame(({ camera }) => {
-    const g = ref.current;
-    if (!g) return;
-    const camDist = camera.position.length();
-    camDir.copy(camera.position).normalize();
-    const dot = camDir.dot(sectorCenter);
-    // Aggressive horizon + back-hemisphere culling when near surface; full front hemisphere from orbit
-    g.visible = camDist > 112 ? dot > -0.25 : dot > 0.14;
+    if (activeCells.length === 0) {
+      for (let pi = 0; pi < prims.length; pi++) {
+        const m = meshRefs.current[pi];
+        if (m && m.count !== 0) m.count = 0;
+      }
+      return;
+    }
+
+    const origin = renderOriginRef.current;
+    const cam64 = camWorld64Ref.current;
+    const isDetail = DETAIL_KEYS.has(assetKey);
+    const maxDist = isDetail
+      ? quality === 'low'
+        ? 95
+        : quality === 'medium'
+        ? 125
+        : 165
+      : quality === 'low'
+      ? 165
+      : quality === 'medium'
+      ? 225
+      : 295;
+    const maxDistSq = maxDist * maxDist;
+
+    camera.getWorldDirection(_camFwdVec);
+    let visibleCount = 0;
+
+    for (let ci = 0; ci < activeCells.length && visibleCount < MAX_STREAM_INSTANCES_PER_KEY; ci++) {
+      const items = activeCells[ci].byKey[assetKey];
+      if (!items) continue;
+      for (let i = 0; i < items.length && visibleCount < MAX_STREAM_INSTANCES_PER_KEY; i++) {
+        const it = items[i];
+        _toPropVec.set(
+          it.worldPos64.x - cam64.x,
+          it.worldPos64.y - cam64.y,
+          it.worldPos64.z - cam64.z
+        );
+        const dSq = _toPropVec.lengthSq();
+        if (dSq > maxDistSq) continue;
+        // Back-face camera frustum discard beyond 24 m radial safety buffer around horse
+        if (dSq > 24 * 24 && _toPropVec.dot(_camFwdVec) < -0.18 * Math.sqrt(dSq)) continue;
+
+        tmpPos.set(
+          it.worldPos64.x - origin.x,
+          it.worldPos64.y - origin.y,
+          it.worldPos64.z - origin.z
+        );
+        tmpMat.compose(tmpPos, it.quat, it.scaleVec);
+        for (let pi = 0; pi < prims.length; pi++) {
+          const m = meshRefs.current[pi];
+          if (m) m.setMatrixAt(visibleCount, tmpMat);
+        }
+        visibleCount++;
+      }
+    }
+
+    for (let pi = 0; pi < prims.length; pi++) {
+      const m = meshRefs.current[pi];
+      if (m) {
+        m.count = visibleCount;
+        m.instanceMatrix.needsUpdate = true;
+      }
+    }
   });
 
-  return <group ref={ref}>{children}</group>;
-};
+  const castShadow = quality === 'high' && !DETAIL_KEYS.has(assetKey);
+  const receiveShadow = quality !== 'low';
 
-const DetailLodWrapper: React.FC<{
-  sectorCenter: THREE.Vector3;
-  children: React.ReactNode;
-}> = ({ sectorCenter, children }) => {
-  const ref = useRef<THREE.Group>(null);
-  const worldAnchor = useMemo(() => sectorCenter.clone().multiplyScalar(PLANET_SEA_RADIUS), [sectorCenter]);
-
-  useFrame(({ camera }) => {
-    const g = ref.current;
-    if (!g) return;
-    // Stream out small surface shrubs/shells beyond 68m surface distance or orbital view
-    g.visible = camera.position.length() < 105 && camera.position.distanceToSquared(worldAnchor) < 62 * 62;
-  });
-
-  return <group ref={ref}>{children}</group>;
+  return (
+    <group name={`BatchedStream_${assetKey}`}>
+      {prims.map((prim, pi) => (
+        <instancedMesh
+          key={`${assetKey}_${pi}`}
+          ref={(el) => {
+            meshRefs.current[pi] = el;
+          }}
+          args={[prim.geometry, prim.material, MAX_STREAM_INSTANCES_PER_KEY]}
+          castShadow={castShadow}
+          receiveShadow={receiveShadow}
+          frustumCulled={false}
+        />
+      ))}
+    </group>
+  );
 };
 
 interface Props {
-  layout: PlanetWorldLayout;
+  macroLayout: PlanetMacroLayout;
   quality: GraphicsQuality;
   activeRegion: PlanetRegionId;
+  orbitGlobe: boolean;
   startLoading?: boolean;
+  renderOriginRef: React.MutableRefObject<THREE.Vector3>;
+  camWorld64Ref: React.MutableRefObject<THREE.Vector3>;
+  horseDirRef: React.MutableRefObject<THREE.Vector3>;
 }
 
 export const PlanetPropInstances: React.FC<Props> = ({
-  layout,
+  macroLayout,
   quality,
   activeRegion,
+  orbitGlobe,
   startLoading = true,
+  renderOriginRef,
+  camWorld64Ref,
+  horseDirRef,
 }) => {
   const [assets, setAssets] = useState<LoadedAssetMap>({});
   const loadedRef = useRef<LoadedAssetMap>({});
-  const mountedRef = useRef(true);
+  const loadingRef = useRef<Set<PlanetAssetKey>>(new Set());
+
+  const cellCacheRef = useRef<Map<string, BuiltPropCell>>(new Map());
+  const [activeCells, setActiveCells] = useState<BuiltPropCell[]>([]);
+  const lastSampleDirRef = useRef<THREE.Vector3>(new THREE.Vector3(0, 0, 0));
+  const lastCellSigRef = useRef<string>('');
+  const densityFactor = quality === 'low' ? 0.55 : quality === 'medium' ? 0.85 : 1.15;
+
+  const loadOrder = useMemo(() => {
+    const pri = PRIORITY_GROUPS[activeRegion] || [];
+    const rest = ALL_PLANET_KEYS.filter((k) => !pri.includes(k));
+    return [...pri, ...rest];
+  }, [activeRegion]);
+
+  // Async staggered biome-priority GLB streaming
+  useEffect(() => {
+    if (!startLoading) return;
+    let cancelled = false;
+    const loader = new GLTFLoader();
+
+    const loadBatch = async (keys: PlanetAssetKey[]) => {
+      const results = await Promise.all(
+        keys.map(async (key) => {
+          if (loadedRef.current[key] || loadingRef.current.has(key)) return null;
+          loadingRef.current.add(key);
+          try {
+            const gltf = await loader.loadAsync(PLANET_ASSET_PATHS[key]);
+            if (cancelled) return null;
+            const prims: LoadedPrim[] = [];
+            gltf.scene.updateMatrixWorld(true);
+            gltf.scene.traverse((obj) => {
+              const mesh = obj as THREE.Mesh;
+              if (!mesh.isMesh || !mesh.geometry) return;
+              const geo = mesh.geometry.clone();
+              if (!mesh.matrixWorld.equals(new THREE.Matrix4())) {
+                geo.applyMatrix4(mesh.matrixWorld);
+              }
+              const matList = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+              const m = matList[0];
+              if (m) {
+                tunePlanetPropMaterial(m, key);
+                prims.push({ geometry: geo, material: m });
+              }
+            });
+            return prims.length > 0 ? { key, prims } : null;
+          } catch (err) {
+            console.warn(`[Nylarion Planet] Failed loading ${key}:`, err);
+            return null;
+          } finally {
+            loadingRef.current.delete(key);
+          }
+        })
+      );
+      if (cancelled) return;
+      const updates: LoadedAssetMap = {};
+      for (const r of results) {
+        if (r) updates[r.key] = r.prims;
+      }
+      if (Object.keys(updates).length > 0) {
+        loadedRef.current = { ...loadedRef.current, ...updates };
+        setAssets({ ...loadedRef.current });
+      }
+    };
+
+    (async () => {
+      const pending = loadOrder.filter((k) => !loadedRef.current[k]);
+      for (let i = 0; i < pending.length; i += 3) {
+        if (cancelled) break;
+        await loadBatch(pending.slice(i, i + 3));
+        await new Promise((r) => setTimeout(r, 45));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [loadOrder, startLoading]);
 
   useEffect(() => {
-    mountedRef.current = true;
+    cellCacheRef.current.clear();
+    lastCellSigRef.current = '';
+    lastSampleDirRef.current.set(0, 0, 0);
+  }, [densityFactor]);
+
+  useEffect(() => {
     return () => {
-      mountedRef.current = false;
       Object.values(loadedRef.current).forEach((prims) => {
         prims?.forEach((p) => {
           p.geometry.dispose();
@@ -269,122 +506,99 @@ export const PlanetPropInstances: React.FC<Props> = ({
     };
   }, []);
 
-  // Order asset loading prioritizing visible region first, in gentle 2-model batches
-  useEffect(() => {
-    if (!startLoading) return;
-    const loader = new GLTFLoader();
-    let cancelled = false;
-
-    const prio = PRIORITY_GROUPS[activeRegion] || [];
-    const orderedKeys = [...prio, ...ALL_PLANET_KEYS.filter((k) => !prio.includes(k))];
-
-    const streamAssets = async () => {
-      await new Promise((r) => setTimeout(r, 350));
-      for (let i = 0; i < orderedKeys.length; i += 2) {
-        if (cancelled || !mountedRef.current) break;
-        const batch = orderedKeys.slice(i, i + 2).filter((k) => !loadedRef.current[k] && layout.placements[k].length > 0);
-        if (batch.length === 0) continue;
-
-        const loaded = await Promise.all(
-          batch.map(async (key) => {
-            try {
-              const gltf = await loader.loadAsync(PLANET_ASSET_PATHS[key]);
-              if (cancelled || !mountedRef.current) return null;
-              const prims: LoadedPrim[] = [];
-              gltf.scene.updateMatrixWorld(true);
-              gltf.scene.traverse((obj) => {
-                const mesh = obj as THREE.Mesh;
-                if (!mesh.isMesh || !mesh.geometry) return;
-                const geo = mesh.geometry.clone();
-                if (!mesh.matrixWorld.equals(new THREE.Matrix4())) {
-                  geo.applyMatrix4(mesh.matrixWorld);
-                }
-                const mList = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-                const m = mList[0];
-                if (m) {
-                  tunePlanetPropMaterial(m, key);
-                  prims.push({ geometry: geo, material: m });
-                }
-              });
-              return prims.length > 0 ? { key, prims } : null;
-            } catch (err) {
-              console.warn(`[Nylarion Planet] Failed loading ${key}:`, err);
-              return null;
-            }
-          })
-        );
-
-        if (cancelled || !mountedRef.current) break;
-        const updates: LoadedAssetMap = {};
-        for (const row of loaded) {
-          if (row) updates[row.key] = row.prims;
-        }
-        if (Object.keys(updates).length > 0) {
-          loadedRef.current = { ...loadedRef.current, ...updates };
-          setAssets({ ...loadedRef.current });
-        }
-        await new Promise((r) => setTimeout(r, 110));
+  // Poll spatial streaming cell ring cleanly every ~75 m movement or region teleport
+  useFrame(() => {
+    if (orbitGlobe) {
+      if (activeCells.length > 0) {
+        lastCellSigRef.current = '';
+        setActiveCells([]);
       }
-    };
+      return;
+    }
 
-    void streamAssets();
-    return () => {
-      cancelled = true;
-    };
-  }, [activeRegion, layout, startLoading]);
+    const hDir = horseDirRef.current;
+    if (
+      lastCellSigRef.current !== '' &&
+      lastSampleDirRef.current.distanceTo(hDir) < 75 / PLANET_SEA_RADIUS
+    ) {
+      return;
+    }
 
-  // Bucket placements by sectorId -> key -> Matrix4[] so off-hemisphere chunks cull cleanly
-  const sectorBuckets = useMemo(() => {
-    const bySector: Array<Partial<Record<PlanetAssetKey, THREE.Matrix4[]>>> = layout.sectorCenters.map(() => ({}));
-    for (const key of ALL_PLANET_KEYS) {
-      const list = layout.placements[key];
-      if (list.length === 0) continue;
-      const mats = buildPlacementMatrices(key, list);
-      for (let i = 0; i < list.length; i++) {
-        const sid = list[i].sectorId;
-        if (!bySector[sid][key]) bySector[sid][key] = [];
-        bySector[sid][key]!.push(mats[i]);
+    lastSampleDirRef.current.copy(hDir);
+    const streamRadius = quality === 'low' ? 185 : quality === 'medium' ? 245 : 310;
+    const descriptors = getActivePropCells(hDir, streamRadius);
+    const neededIds = new Set<string>();
+    const builtList: BuiltPropCell[] = [];
+
+    for (const desc of descriptors) {
+      neededIds.add(desc.id);
+      let built = cellCacheRef.current.get(desc.id);
+      if (!built) {
+        built = buildCellWorldItems(desc, densityFactor);
+        cellCacheRef.current.set(desc.id, built);
+      }
+      builtList.push(built);
+    }
+
+    if (cellCacheRef.current.size > 160) {
+      for (const k of cellCacheRef.current.keys()) {
+        if (!neededIds.has(k)) {
+          cellCacheRef.current.delete(k);
+          if (cellCacheRef.current.size <= 120) break;
+        }
       }
     }
-    return bySector;
-  }, [layout]);
+
+    const sig = Array.from(neededIds).sort().join('|');
+    if (sig !== lastCellSigRef.current) {
+      lastCellSigRef.current = sig;
+      setActiveCells(builtList);
+    }
+  });
+
+  const loadedMacroKeys = (Object.keys(assets) as PlanetAssetKey[]).filter(
+    (k) => macroLayout.placements[k]?.length > 0
+  );
+  const loadedStreamKeys = useMemo(() => {
+    if (orbitGlobe || activeCells.length === 0) return [];
+    const present = new Set<PlanetAssetKey>();
+    for (const c of activeCells) {
+      for (const k of Object.keys(c.byKey) as PlanetAssetKey[]) {
+        if (assets[k] && (c.byKey[k]?.length || 0) > 0) present.add(k);
+      }
+    }
+    return Array.from(present);
+  }, [orbitGlobe, activeCells, assets]);
 
   return (
-    <group name="SphericalPlanetInstancedProps">
-      {layout.sectorCenters.map((center, sid) => {
-        const bucket = sectorBuckets[sid];
-        const keysInSector = Object.keys(bucket) as PlanetAssetKey[];
-        if (keysInSector.length === 0) return null;
+    <group name="SphericalPlanetPropsRoot">
+      {/* Tier 1: Persistent Global 1:1 Macro Compounds, Ruins, Massifs, Piers & Tall Ships */}
+      {loadedMacroKeys.map((key) => (
+        <MacroInstancedGroup
+          key={`macro_${key}`}
+          assetKey={key}
+          prims={assets[key]!}
+          placements={macroLayout.placements[key]}
+          orbitGlobe={orbitGlobe}
+          quality={quality}
+          renderOriginRef={renderOriginRef}
+          camWorld64Ref={camWorld64Ref}
+        />
+      ))}
 
-        return (
-          <SectorGroup key={sid} sectorCenter={center}>
-            {keysInSector.map((key) => {
-              const prims = assets[key];
-              const mats = bucket[key];
-              if (!prims || !mats || mats.length === 0) return null;
-              const isDetail = DETAIL_LOD_KEYS.has(key);
-              const node = prims.map((prim, pi) => (
-                <SphereInstancedPrim
-                  key={`${sid}-${key}-${pi}`}
-                  geometry={prim.geometry}
-                  material={prim.material}
-                  matrices={mats}
-                  castShadow={quality === 'high' && !isDetail}
-                  receiveShadow={quality !== 'low'}
-                />
-              ));
-              return isDetail ? (
-                <DetailLodWrapper key={`${sid}-${key}`} sectorCenter={center}>
-                  {node}
-                </DetailLodWrapper>
-              ) : (
-                <React.Fragment key={`${sid}-${key}`}>{node}</React.Fragment>
-              );
-            })}
-          </SectorGroup>
-        );
-      })}
+      {/* Tier 2: Single-Pool Batched Surface Streaming Instances with Distance & Frustum Culling */}
+      {!orbitGlobe &&
+        loadedStreamKeys.map((key) => (
+          <BatchedStreamingAssetGroup
+            key={`stream_${key}`}
+            assetKey={key}
+            prims={assets[key]!}
+            activeCells={activeCells}
+            quality={quality}
+            renderOriginRef={renderOriginRef}
+            camWorld64Ref={camWorld64Ref}
+          />
+        ))}
     </group>
   );
 };
-

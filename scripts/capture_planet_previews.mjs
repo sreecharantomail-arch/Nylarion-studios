@@ -61,7 +61,7 @@ try {
     ['Orbit Globe', 'planet_orbit_globe.png', true],
     ['Emerald Forest', 'planet_1_forest_royal.png', false],
     ['Golden Dune Expanse', 'planet_2_desert_dunes.png', false],
-    ['Frostcrown Glacier', 'planet_3_frozen_glacier.png', false],
+    ['Frostcrown', 'planet_3_frozen_glacier.png', false],
     ['Sapphire Ocean', 'planet_4_sapphire_ocean.png', false],
     ['Highland Peaks', 'planet_5_mountain_caverns.png', false],
   ];
@@ -89,6 +89,9 @@ try {
   if (failedGlbs.length > 0 || errors.length > 0 || shaderWarnings.length > 0) {
     process.exitCode = 1;
   }
+} catch (err) {
+  console.error('Capture script failed:', err);
+  process.exitCode = 1;
 } finally {
   await Promise.race([browser?.close(), new Promise((r) => setTimeout(r, 2500))]);
   server?.close();

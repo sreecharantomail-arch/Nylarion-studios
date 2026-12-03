@@ -10,12 +10,14 @@ interface Props {
   exploreInputRef: React.MutableRefObject<ExploreControlInput>;
   onExit: () => void;
   resolveAreaName?: () => string;
+  resolveSubtitle?: () => string;
 }
 
 interface TelemetrySnapshot {
   speedKmh: number;
   gait: HorseGait;
   areaName: string;
+  subtitle: string;
   airborne: boolean;
   jumpableNearby: boolean;
 }
@@ -26,11 +28,13 @@ export const ExploreControlsOverlay: React.FC<Props> = ({
   exploreInputRef,
   onExit,
   resolveAreaName,
+  resolveSubtitle,
 }) => {
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>({
     speedKmh: 0,
     gait: 'Idle',
     areaName: 'Forest Entrance',
+    subtitle: '',
     airborne: false,
     jumpableNearby: false,
   });
@@ -56,16 +60,18 @@ export const ExploreControlsOverlay: React.FC<Props> = ({
     const timer = setInterval(() => {
       const live = liveTransformRef.current;
       const areaName = resolveAreaName ? resolveAreaName() : getAreaInfoAtPosition(live.position.x, live.position.z).name;
+      const subtitle = resolveSubtitle ? resolveSubtitle() : '';
       setTelemetry({
         speedKmh: Math.round(live.speed * 3.6),
         gait: live.activeGait,
         areaName,
+        subtitle,
         airborne: live.airOffset > 0.08,
         jumpableNearby: live.jumpableNearby,
       });
     }, 100);
     return () => clearInterval(timer);
-  }, [active, liveTransformRef, resolveAreaName]);
+  }, [active, liveTransformRef, resolveAreaName, resolveSubtitle]);
 
   // Reset joystick/sprint inputs safely when exiting Explore Mode
   useEffect(() => {
@@ -127,6 +133,12 @@ export const ExploreControlsOverlay: React.FC<Props> = ({
               <span className="text-cyan-mist">{telemetry.gait.toUpperCase()}</span>
               <span className="text-slate-500">•</span>
               <span>{telemetry.speedKmh} km/h</span>
+              {telemetry.subtitle && (
+                <>
+                  <span className="text-slate-500">•</span>
+                  <span className="text-slate-300 font-normal">{telemetry.subtitle}</span>
+                </>
+              )}
               {telemetry.jumpableNearby && !telemetry.airborne && (
                 <>
                   <span className="text-slate-500">•</span>

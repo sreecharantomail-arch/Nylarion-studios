@@ -20,10 +20,10 @@ const BIOME_OVERVIEW = [
       'Wind-sculpted sand dunes, orange sandstone mesas, arid quiver trees & dry bushes, sandstone ruins, swirling desert dust, and an oasis palm spring.',
   },
   {
-    region: 'III · Arctic Crown',
-    title: 'Frostcrown Glacier & Peaks',
+    region: 'III · Polar Crowns',
+    title: 'Frostcrown & Antarctic Glaciers',
     summary:
-      'Snow-draped pines, fractured translucent glacier spires, frozen highland lake ice, jagged alpine mountain crags, and winter snowfall.',
+      'Permanent North Arctic and South Antarctic glacier continents with snow-draped pines, translucent ice spires, frozen highland lakes, and polar snowfall.',
   },
   {
     region: 'IV · Coral Seas',

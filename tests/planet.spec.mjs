@@ -48,13 +48,19 @@ try {
   await page.waitForSelector('text=20 Bones Active', { timeout: 30000 });
   await page.waitForTimeout(3000);
 
-  // Switch continent buttons and verify orbital camera toggle
+  // Switch all 5 continent buttons (including Frostcrown Bipolar Crowns) and verify orbital toggle
   await page.getByRole('button', { name: /Golden Dune Expanse/i }).click();
   await page.waitForSelector('text=II · SUNLIT EXANSE', { timeout: 6000 });
+  await page.getByRole('button', { name: /Frostcrown/i }).click();
+  await page.waitForSelector('text=III · BIPOLAR CROWNS', { timeout: 6000 });
+  await page.getByRole('button', { name: /Sapphire Ocean/i }).click();
+  await page.waitForSelector('text=IV · CORAL ARCHIPELAGO', { timeout: 6000 });
+  await page.getByRole('button', { name: /Highland Peaks/i }).click();
+  await page.waitForSelector('text=V · CONTINENTAL DIVIDE', { timeout: 6000 });
   await page.getByRole('button', { name: 'Orbit Globe' }).first().click();
   await page.waitForSelector('text=ORBITAL PLANET VIEW', { timeout: 6000 });
   await page.getByRole('button', { name: 'Surface View' }).first().click();
-  await page.waitForSelector('text=II · SUNLIT EXANSE', { timeout: 6000 });
+  await page.waitForSelector('text=V · CONTINENTAL DIVIDE', { timeout: 6000 });
 
   // Enter spherical Ride Mode and verify WASD / Sprint / Gallop / Jump / Escape exit
   await page.getByRole('button', { name: /Ride Planet/i }).click();

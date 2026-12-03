@@ -10,21 +10,25 @@ import {
 } from '../horseLoader';
 import type { ExploreControlInput, HorseAssetReport } from '../RiggedWhiteHorse';
 import {
+  getActivePropCells,
   getPlanetRegionAtDir,
   PLANET_MIN_WADE_HEIGHT,
   PLANET_REGIONS,
+  PLANET_SEA_RADIUS,
   type PlanetObstacle,
   type PlanetRegionId,
   samplePlanetNormal,
   samplePlanetSurface,
+  samplePropCellPlacements,
 } from './planetMath';
 
 export interface SphericalHorseLiveState {
   dir: THREE.Vector3;
-  worldPos: THREE.Vector3;
+  worldPos: THREE.Vector3; // Float64 true planetary coordinates (R ≈ 10,000 m + elev)
   forwardTangent: THREE.Vector3;
   speed: number;
   airOffset: number;
+  distanceTraveledM: number;
   activeGait: HorseGait;
   activeRegion: PlanetRegionId;
   jumpableNearby: boolean;
@@ -33,10 +37,12 @@ export interface SphericalHorseLiveState {
 interface Props {
   region: PlanetRegionId;
   exploreMode: boolean;
+  orbitGlobe: boolean;
   manualGait: HorseGait;
-  obstacles: PlanetObstacle[];
+  macroObstacles: PlanetObstacle[];
   exploreInputRef: React.MutableRefObject<ExploreControlInput>;
   liveStateRef: React.MutableRefObject<SphericalHorseLiveState>;
+  renderOriginRef: React.MutableRefObject<THREE.Vector3>;
   paused?: boolean;
   onHoofStep?: (intensity: number) => void;
   onAssetReady?: (report: HorseAssetReport) => void;
@@ -53,10 +59,12 @@ const _bankQuat = new THREE.Quaternion();
 export const SphericalHorseRig: React.FC<Props> = ({
   region,
   exploreMode,
+  orbitGlobe,
   manualGait,
-  obstacles,
+  macroObstacles,
   exploreInputRef,
   liveStateRef,
+  renderOriginRef,
   paused = false,
   onHoofStep,
   onAssetReady,
@@ -79,7 +87,14 @@ export const SphericalHorseRig: React.FC<Props> = ({
   const landTimerRef = useRef(0);
   const stopTimerRef = useRef(0);
   const bankRollRef = useRef(0);
+  const distanceTraveledRef = useRef(0);
   const prevExploreRef = useRef(exploreMode);
+
+  // Spatial cell cache for fast local collision (~150 m around horse instead of scanning whole planet)
+  const localObsCacheRef = useRef<{ dir: THREE.Vector3; obs: PlanetObstacle[] }>({
+    dir: new THREE.Vector3(),
+    obs: [],
+  });
 
   useEffect(() => {
     let active = true;
@@ -120,7 +135,7 @@ export const SphericalHorseRig: React.FC<Props> = ({
     };
   }, []);
 
-  // Re-anchor horse onto chosen planetary continent cleanly when switching region presets
+  // Re-anchor horse onto chosen planetary continent cleanly when clicking region preset
   useEffect(() => {
     const cfg = PLANET_REGIONS[region];
     const d = new THREE.Vector3(...cfg.dir).normalize();
@@ -135,8 +150,11 @@ export const SphericalHorseRig: React.FC<Props> = ({
     liveStateRef.current.forwardTangent.copy(f);
     const surf = samplePlanetSurface(d.x, d.y, d.z);
     liveStateRef.current.worldPos.copy(d).multiplyScalar(surf.radius);
-    liveStateRef.current.activeRegion = region;
-  }, [region, liveStateRef]);
+    liveStateRef.current.activeRegion = getPlanetRegionAtDir(d);
+    if (!orbitGlobe) {
+      renderOriginRef.current.copy(liveStateRef.current.worldPos);
+    }
+  }, [region, orbitGlobe, liveStateRef, renderOriginRef]);
 
   useFrame((_, rawDelta) => {
     if (paused) return;
@@ -156,7 +174,6 @@ export const SphericalHorseRig: React.FC<Props> = ({
 
     const dir = dirRef.current;
     const fwd = fwdRef.current;
-    // Project forward tangent cleanly perpendicular to sphere radius
     fwd.addScaledVector(dir, -fwd.dot(dir)).normalize();
 
     let effectiveGait: HorseGait = manualGait;
@@ -168,6 +185,7 @@ export const SphericalHorseRig: React.FC<Props> = ({
       const forwardIn = THREE.MathUtils.clamp(input.forward, -1, 1);
       const turnIn = THREE.MathUtils.clamp(input.turn, -1, 1);
       const isReverse = forwardIn < -0.05;
+      // 11.4 m/s realistic gallop (~41 km/h), 6.2 m/s cruise trot, 3.4 m/s reverse
       const maxSpeed = isReverse ? -3.4 : input.sprint ? 11.4 : 6.2;
       const targetSpeed = Math.abs(forwardIn) > 0.05 ? maxSpeed * Math.abs(forwardIn) : 0;
 
@@ -183,7 +201,6 @@ export const SphericalHorseRig: React.FC<Props> = ({
       }
       if (stopTimerRef.current > 0) stopTimerRef.current = Math.max(0, stopTimerRef.current - frameDt);
 
-      // Steering around local radial surface normal (Rodrigues tangent rotation)
       const turnRate =
         Math.abs(speedRef.current) > 4.2 ? 1.55 : Math.abs(speedRef.current) > 0.4 ? 2.05 : 2.35;
       if (Math.abs(turnIn) > 0.04) {
@@ -195,11 +212,10 @@ export const SphericalHorseRig: React.FC<Props> = ({
         Math.min(1, frameDt * 8)
       );
 
-      // Jump impulse radially outward from planet core
       if (input.jumpQueued) {
         input.jumpQueued = false;
         if (airOffsetRef.current <= 0.02) {
-          vyRef.current = 6.9;
+          vyRef.current = 7.4;
           airOffsetRef.current = 0.03;
           stopTimerRef.current = 0;
         }
@@ -216,21 +232,40 @@ export const SphericalHorseRig: React.FC<Props> = ({
       if (landTimerRef.current > 0) landTimerRef.current = Math.max(0, landTimerRef.current - frameDt);
 
       const currentSurf = samplePlanetSurface(dir.x, dir.y, dir.z);
-      const stepAng = (speedRef.current * frameDt) / Math.max(10, currentSurf.radius);
+      const stepAng = (speedRef.current * frameDt) / Math.max(100, currentSurf.radius);
       const nextDir = dir.clone().addScaledVector(fwd, stepAng).normalize();
 
-      // Spherical obstacle resolution + deep ocean shore clamping
-      for (let i = 0; i < obstacles.length; i++) {
-        const obs = obstacles[i];
+      // Refresh local cell obstacle list when horse shifts > 55 m from cached sample center
+      if (
+        localObsCacheRef.current.obs.length === 0 ||
+        localObsCacheRef.current.dir.distanceTo(dir) > 55 / PLANET_SEA_RADIUS
+      ) {
+        const nearbyCells = getActivePropCells(dir, 145);
+        const obs: PlanetObstacle[] = [];
+        const localChordCutoff = 220 / PLANET_SEA_RADIUS;
+        for (let i = 0; i < macroObstacles.length; i++) {
+          if (macroObstacles[i].dir.distanceTo(dir) < localChordCutoff) {
+            obs.push(macroObstacles[i]);
+          }
+        }
+        for (const c of nearbyCells) {
+          obs.push(...samplePropCellPlacements(c, 1.0).obstacles);
+        }
+        localObsCacheRef.current = { dir: dir.clone(), obs };
+      }
+
+      const activeObs = localObsCacheRef.current.obs;
+      for (let i = 0; i < activeObs.length; i++) {
+        const obs = activeObs[i];
         const chordDist = nextDir.distanceTo(obs.dir);
-        if (obs.jumpable && chordDist < obs.arcRadius + 0.05) {
+        if (obs.jumpable && chordDist < obs.arcRadius + 3.5 / PLANET_SEA_RADIUS) {
           jumpableNearby = true;
         }
         if (chordDist < obs.arcRadius) {
-          if (obs.jumpable && airOffsetRef.current > 0.32) continue;
+          if (obs.jumpable && airOffsetRef.current > 0.35) continue;
           const push = nextDir.clone().sub(obs.dir);
           push.addScaledVector(nextDir, -push.dot(nextDir));
-          if (push.lengthSq() > 1e-8) {
+          if (push.lengthSq() > 1e-10) {
             push.normalize();
             nextDir.copy(obs.dir).addScaledVector(push, obs.arcRadius).normalize();
           }
@@ -240,8 +275,8 @@ export const SphericalHorseRig: React.FC<Props> = ({
 
       const nextSurf = samplePlanetSurface(nextDir.x, nextDir.y, nextDir.z);
       if (nextSurf.height >= PLANET_MIN_WADE_HEIGHT) {
+        distanceTraveledRef.current += dir.distanceTo(nextDir) * currentSurf.radius;
         dir.copy(nextDir);
-        // Parallel-transport forward tangent cleanly across sphere surface
         fwd.addScaledVector(dir, -fwd.dot(dir)).normalize();
       } else {
         speedRef.current *= 0.2;
@@ -281,13 +316,21 @@ export const SphericalHorseRig: React.FC<Props> = ({
       switchHorseClip(actionsRef.current, currentClipRef, effectiveGait, clipTimeScale);
     }
 
-    // Place horse cleanly on spherical terrain surface & align +Y smoothly toward slope normal
+    // Float64 world position + Floating-Origin local transform (keeps GPU coordinates near zero)
     const surf = samplePlanetSurface(dir.x, dir.y, dir.z);
     samplePlanetNormal(dir.x, dir.y, dir.z, _slopeNorm);
-    const targetPos = dir.clone().multiplyScalar(surf.radius + airOffsetRef.current);
-    group.position.copy(targetPos);
+    const targetPos64 = dir.clone().multiplyScalar(surf.radius + airOffsetRef.current);
 
-    _basisY.copy(dir).lerp(_slopeNorm, airOffsetRef.current > 0.04 ? 0.15 : 0.55).normalize();
+    if (orbitGlobe) {
+      renderOriginRef.current.set(0, 0, 0);
+    } else {
+      renderOriginRef.current.copy(targetPos64);
+    }
+
+    const origin = renderOriginRef.current;
+    group.position.set(targetPos64.x - origin.x, targetPos64.y - origin.y, targetPos64.z - origin.z);
+
+    _basisY.copy(dir).lerp(_slopeNorm, airOffsetRef.current > 0.04 ? 0.15 : 0.65).normalize();
     _basisZ.copy(fwd).addScaledVector(_basisY, -fwd.dot(_basisY)).normalize();
     _basisX.crossVectors(_basisY, _basisZ).normalize();
     _basisZ.crossVectors(_basisX, _basisY).normalize();
@@ -299,13 +342,13 @@ export const SphericalHorseRig: React.FC<Props> = ({
     }
     group.quaternion.slerp(_targetQuat, Math.min(1, frameDt * 12));
 
-    // Sync shared live state for third-person / orbital spherical camera & HUD
     const live = liveStateRef.current;
     live.dir.copy(dir);
-    live.worldPos.copy(targetPos);
+    live.worldPos.copy(targetPos64);
     live.forwardTangent.copy(fwd);
     live.speed = exploreMode ? Math.abs(speedRef.current) : 0;
     live.airOffset = airOffsetRef.current;
+    live.distanceTraveledM = distanceTraveledRef.current;
     live.activeGait = effectiveGait;
     live.activeRegion = getPlanetRegionAtDir(dir);
     live.jumpableNearby = jumpableNearby;
@@ -334,12 +377,12 @@ export const SphericalHorseRig: React.FC<Props> = ({
     }
   });
 
+  // Restored 1.05 scale matching /universe RiggedWhiteHorse (~1.77m head, ~1.55m withers)
   return (
-    <group ref={groupRef} scale={0.78}>
+    <group ref={groupRef} scale={1.05}>
       {loadedScene && <primitive object={loadedScene} />}
-      <pointLight position={[0, 1.8, 0.8]} color="#ffdf9e" intensity={1.0} distance={5.0} decay={2} />
-      <pointLight position={[0, 1.2, -0.6]} color="#6aa8ff" intensity={0.48} distance={4.2} decay={2} />
+      <pointLight position={[0, 2.2, 1.0]} color="#ffdf9e" intensity={1.05} distance={6.5} decay={2} />
+      <pointLight position={[0, 1.5, -0.8]} color="#7ab8ff" intensity={0.45} distance={5.0} decay={2} />
     </group>
   );
 };
-

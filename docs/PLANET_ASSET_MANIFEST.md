@@ -2,7 +2,7 @@
 
 Central manifest tracking every 3D model, PBR texture material set, reused local forest/castle asset, raw-to-optimized triangle budget, and commercial license verification for the Nylarion Spherical Fantasy Planet (`/planet`).
 
-- **Newly Built Planet GLBs (`public/models/planet/`):** `21` GLBs (`8.17 MB` including shared `512px` textures)
+- **Newly Built Planet GLBs (`public/models/planet/`):** `21` GLBs (`8.18 MB` including shared `512px` textures)
 - **Newly Built Biome PBR Texture Sets (`public/assets/planet/textures/`):** `9` PBR sets (`1.16 MB`, `512×512` JPEG)
 - **Commercial License Compliance:** `100% CC0 1.0 Public Domain` (`Poly Haven` & `AmbientCG`). Zero `CC-BY-NC*` or credential-bypassed assets.
 

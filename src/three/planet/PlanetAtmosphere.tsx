@@ -1,12 +1,16 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
 import { Sparkles } from '@react-three/drei';
 import * as THREE from 'three';
 import type { GraphicsQuality } from '../../types/studio';
-import { PLANET_SEA_RADIUS } from './planetMath';
+import { PLANET_SEA_RADIUS, type PlanetRegionId } from './planetMath';
 
 interface Props {
   quality: GraphicsQuality;
   skyTopColor: string;
+  orbitGlobe: boolean;
+  activeRegion: PlanetRegionId;
+  renderOriginRef: React.MutableRefObject<THREE.Vector3>;
 }
 
 const ATMO_VERTEX = `
@@ -27,8 +31,8 @@ const ATMO_FRAGMENT = `
   void main() {
     vec3 n = normalize(vNormalA);
     vec3 v = normalize(vViewPosA);
-    float rim = pow(clamp(0.65 - dot(n, v), 0.0, 1.0), 2.8);
-    gl_FragColor = vec4(uGlowColor, rim * 0.62);
+    float rim = pow(clamp(0.66 - dot(n, v), 0.0, 1.0), 2.6);
+    gl_FragColor = vec4(uGlowColor, rim * 0.58);
   }
 `;
 
@@ -43,16 +47,32 @@ const SPACE_SKY_VERTEX = `
 const SPACE_SKY_FRAGMENT = `
   varying vec3 vDirS;
   uniform vec3 uTopColor;
+  uniform vec3 uUpDir;
+  uniform float uOrbit;
   void main() {
-    float h = clamp(vDirS.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 horizon = mix(vec3(0.025, 0.045, 0.095), uTopColor, 0.65);
-    vec3 zenith = mix(vec3(0.015, 0.025, 0.065), uTopColor * 0.72, 0.5);
-    vec3 col = mix(horizon, zenith, smoothstep(0.15, 0.9, h));
+    float localElev = dot(normalize(vDirS), normalize(uUpDir));
+    float upBand = smoothstep(-0.18, 0.52, localElev);
+    float horizonGlow = exp(-abs(localElev) * 4.5) * (1.0 - uOrbit * 0.7);
+    vec3 horizonCol = mix(vec3(0.08, 0.16, 0.28), uTopColor * 1.18 + vec3(0.10, 0.14, 0.18), 1.0 - uOrbit * 0.65);
+    vec3 zenithCol = mix(uTopColor * 0.85, vec3(0.015, 0.028, 0.072), uOrbit * 0.72);
+    vec3 col = mix(horizonCol, zenithCol, upBand);
+    col = mix(col, uTopColor * 1.32 + vec3(0.16, 0.18, 0.20), horizonGlow * 0.45);
     gl_FragColor = vec4(col, 1.0);
   }
 `;
 
-export const PlanetAtmosphere: React.FC<Props> = ({ quality, skyTopColor }) => {
+export const PlanetAtmosphere: React.FC<Props> = ({
+  quality,
+  skyTopColor,
+  orbitGlobe,
+  activeRegion,
+  renderOriginRef,
+}) => {
+  const coreGroupRef = useRef<THREE.Group>(null);
+  const skyDomeRef = useRef<THREE.Mesh>(null);
+  const localFxRef = useRef<THREE.Group>(null);
+  const tmpUpRef = useRef(new THREE.Vector3(0, 1, 0));
+
   const atmoMat = useMemo(
     () =>
       new THREE.ShaderMaterial({
@@ -74,6 +94,8 @@ export const PlanetAtmosphere: React.FC<Props> = ({ quality, skyTopColor }) => {
       new THREE.ShaderMaterial({
         uniforms: {
           uTopColor: { value: new THREE.Color(skyTopColor) },
+          uUpDir: { value: new THREE.Vector3(0, 1, 0) },
+          uOrbit: { value: orbitGlobe ? 1 : 0 },
         },
         vertexShader: SPACE_SKY_VERTEX,
         fragmentShader: SPACE_SKY_FRAGMENT,
@@ -85,7 +107,8 @@ export const PlanetAtmosphere: React.FC<Props> = ({ quality, skyTopColor }) => {
 
   useEffect(() => {
     spaceMat.uniforms.uTopColor.value.set(skyTopColor);
-  }, [skyTopColor, spaceMat]);
+    spaceMat.uniforms.uOrbit.value = orbitGlobe ? 1 : 0;
+  }, [skyTopColor, orbitGlobe, spaceMat]);
 
   useEffect(() => {
     return () => {
@@ -94,52 +117,71 @@ export const PlanetAtmosphere: React.FC<Props> = ({ quality, skyTopColor }) => {
     };
   }, [atmoMat, spaceMat]);
 
-  const count = quality === 'low' ? 65 : quality === 'medium' ? 140 : 240;
+  useFrame(({ camera }) => {
+    const o = renderOriginRef.current;
+    // Planet-core-centered atmosphere shell sits at -renderOrigin in camera space
+    if (coreGroupRef.current) {
+      coreGroupRef.current.position.set(-o.x, -o.y, -o.z);
+    }
+    // Celestial sky dome follows camera smoothly and aligns gradient with local radial up
+    if (skyDomeRef.current) {
+      skyDomeRef.current.position.copy(camera.position);
+      const r = orbitGlobe ? 55000 : 7200;
+      skyDomeRef.current.scale.setScalar(r);
+      tmpUpRef.current.set(o.x, o.y, o.z);
+      if (tmpUpRef.current.lengthSq() > 1) {
+        tmpUpRef.current.normalize();
+      } else {
+        tmpUpRef.current.set(0, 1, 0);
+      }
+      spaceMat.uniforms.uUpDir.value.copy(tmpUpRef.current);
+    }
+  });
+
+  const count = quality === 'low' ? 60 : quality === 'medium' ? 120 : 200;
+  const localColor =
+    activeRegion === 'desert-dunes'
+      ? '#f5c678'
+      : activeRegion === 'frozen-glacier'
+      ? '#e6f7ff'
+      : '#8ef7ff';
 
   return (
     <group name="SphericalPlanetAtmosphere">
-      {/* Celestial gradient backdrop */}
-      <mesh material={spaceMat}>
-        <sphereGeometry args={[340, 24, 16]} />
+      <mesh ref={skyDomeRef} material={spaceMat} frustumCulled={false}>
+        <sphereGeometry args={[1, 24, 16]} />
       </mesh>
 
-      {/* Rayleigh sapphire atmospheric halo hugging planet curvature */}
-      <mesh material={atmoMat}>
-        <sphereGeometry args={[PLANET_SEA_RADIUS + 14.5, 36, 24]} />
-      </mesh>
+      <group ref={coreGroupRef}>
+        {/* Rayleigh horizon scatter halo calibrated to 10,000 m sphere */}
+        <mesh material={atmoMat} frustumCulled={false}>
+          <sphereGeometry args={[PLANET_SEA_RADIUS + 1450.0, 42, 28]} />
+        </mesh>
+      </group>
 
       {/* Deep orbit subtle starfield */}
-      <Sparkles count={count} scale={[290, 290, 290]} size={2.6} speed={0.08} color="#bfe8ff" opacity={0.72} />
-
-      {/* Biome-anchored particle emitters: Desert Sandstorm, Polar Snowfall, Forest/Royal Motes */}
       <Sparkles
-        count={Math.floor(count * 0.45)}
-        position={[PLANET_SEA_RADIUS * 0.94, PLANET_SEA_RADIUS * 0.11, PLANET_SEA_RADIUS * 0.36]}
-        scale={[28, 12, 28]}
-        size={quality === 'high' ? 3.2 : 2.4}
-        speed={1.35}
-        color="#f5c678"
+        count={count}
+        scale={orbitGlobe ? [46000, 46000, 46000] : [6500, 6500, 6500]}
+        size={orbitGlobe ? 220 : 28}
+        speed={0.08}
+        color="#bfe8ff"
         opacity={0.72}
       />
-      <Sparkles
-        count={Math.floor(count * 0.45)}
-        position={[-PLANET_SEA_RADIUS * 0.06, PLANET_SEA_RADIUS * 0.96, PLANET_SEA_RADIUS * 0.36]}
-        scale={[28, 12, 28]}
-        size={quality === 'high' ? 3.4 : 2.6}
-        speed={0.95}
-        color="#e6f7ff"
-        opacity={0.8}
-      />
-      <Sparkles
-        count={Math.floor(count * 0.35)}
-        position={[PLANET_SEA_RADIUS * 0.06, PLANET_SEA_RADIUS * 0.25, PLANET_SEA_RADIUS * 0.99]}
-        scale={[26, 10, 26]}
-        size={2.8}
-        speed={0.45}
-        color="#8ef7ff"
-        opacity={0.68}
-      />
+
+      {/* Local surface weather sparkles (sandstorm / Arctic snowfall / forest motes) around rider */}
+      {!orbitGlobe && (
+        <group ref={localFxRef} position={[0, 0, 0]}>
+          <Sparkles
+            count={Math.floor(count * 0.45)}
+            scale={[56, 18, 56]}
+            size={quality === 'high' ? 3.2 : 2.5}
+            speed={activeRegion === 'desert-dunes' ? 1.45 : activeRegion === 'frozen-glacier' ? 0.95 : 0.48}
+            color={localColor}
+            opacity={0.76}
+          />
+        </group>
+      )}
     </group>
   );
 };
-

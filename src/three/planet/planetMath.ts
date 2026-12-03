@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 
-export const PLANET_SEA_RADIUS = 68.0;
-export const PLANET_MIN_WADE_HEIGHT = -0.48; // Horse can wade coastal shallows safely, prevented from deep trenches
+export const PLANET_SEA_RADIUS = 10000.0; // True 10 km radius (20 km diameter, ~62,832 m circumference)
+export const PLANET_MIN_WADE_HEIGHT = -1.15; // Realistic wading limit for 1.05-scaled horse (~1.55 m withers height)
+export const PROP_CELL_GRID_RES = 84; // 84x84 deterministic streaming cells per cube face (~187 m x 187 m each)
 
 export type PlanetRegionId =
   | 'forest-royal'
@@ -57,19 +58,21 @@ export type PlanetAssetKey =
   | 'forest_fern'
   | 'forest_shrub'
   | 'royal_tower'
+  | 'royal_gate_wall'
+  | 'royal_wall_thick'
   | 'royal_horse_statue'
   | 'royal_gothic_statue'
   | 'ancient_fort_gate'
   | 'ancient_fort_wall'
   | 'ancient_ruin_01'
   | 'ancient_ruin_02'
-  // Mountain & Cave (reused + newly optimized)
+  // Mountain & Cave (reused + sphere-adapted)
   | 'mountain_massif'
   | 'mountain_cavern_cliff'
   | 'mountain_root_arch'
   | 'mountain_crag'
   | 'mountain_boulder'
-  // Desert Continent (newly acquired & adapted CC0)
+  // Desert Continent (CC0 Poly Haven + AmbientCG)
   | 'desert_quiver_tree'
   | 'desert_cliff'
   | 'desert_boulder'
@@ -78,10 +81,10 @@ export type PlanetAssetKey =
   | 'desert_ruin_gate'
   | 'oasis_palm'
   | 'oasis_fern'
-  // Frozen Continent (newly acquired & derived CC0)
+  // Frozen & Polar Continents (North Arctic + South Antarctic Ice Caps)
   | 'frozen_snow_pine'
   | 'frozen_glacier_spire'
-  // Ocean & Coastal (newly acquired CC0)
+  // Ocean & Coastal
   | 'coastal_cliff'
   | 'coastal_cliff_arch'
   | 'coastal_reef_shelf'
@@ -99,6 +102,8 @@ export const PLANET_ASSET_PATHS: Record<PlanetAssetKey, string> = {
   forest_fern: '/models/forest/fern_cluster_01.glb',
   forest_shrub: '/models/open-world/woodland_shrub_03.glb',
   royal_tower: '/models/castles/fort_tower_round.glb',
+  royal_gate_wall: '/models/castles/fort_gate_wall.glb',
+  royal_wall_thick: '/models/castles/fort_wall_thick.glb',
   royal_horse_statue: '/models/castles/royal_horse_statue.glb',
   royal_gothic_statue: '/models/castles/royal_gothic_statue.glb',
   ancient_fort_gate: '/models/castles/fort_gate_wall.glb',
@@ -141,108 +146,161 @@ export interface PlanetPropPlacement {
   scale: number;
   yaw: number;
   alignToSlope?: boolean;
-  sectorId: number;
 }
 
-export interface PlanetWorldLayout {
+export interface PlanetMacroLayout {
   placements: Record<PlanetAssetKey, PlanetPropPlacement[]>;
   obstacles: PlanetObstacle[];
-  sectorCenters: THREE.Vector3[];
+}
+
+export interface StreamingCellDescriptor {
+  id: string;
+  face: number;
+  ix: number;
+  iy: number;
+  centerDir: THREE.Vector3;
 }
 
 function normVec(x: number, y: number, z: number): THREE.Vector3 {
   return new THREE.Vector3(x, y, z).normalize();
 }
 
-// Primary continental anchors around S^2 (geographically separated on one globe)
-const FOREST_ANCHOR = normVec(0.06, 0.16, 0.985);
-const ROYAL_PLATEAU_DIR = normVec(0.14, 0.20, 0.97);
-const ANCIENT_KEEP_DIR = normVec(-0.18, 0.32, 0.93);
+function latLonDegToVec(latDeg: number, lonDeg: number): THREE.Vector3 {
+  const lat = (latDeg * Math.PI) / 180;
+  const lon = (lonDeg * Math.PI) / 180;
+  return new THREE.Vector3(
+    Math.cos(lat) * Math.sin(lon),
+    Math.sin(lat),
+    Math.cos(lat) * Math.cos(lon)
+  ).normalize();
+}
 
-const DESERT_ANCHOR = normVec(0.95, -0.04, 0.309);
-const OASIS_CENTER_DIR = normVec(0.89, 0.08, 0.449);
-const DESERT_MESA_DIR = normVec(0.95, -0.09, -0.299);
+// Designed planetary cartography (latDeg, lonDeg) around S^2 (1° ≈ 174.53 m at equator)
+export const LANDMARKS_GEO = {
+  forestSpawn: latLonDegToVec(12, -2),
+  royalCitadel: latLonDegToVec(12.08, -1.45),    // ~96 m ENE in direct opening clearing ahead of rider
+  ancientKeep: latLonDegToVec(18.5, -6.5),       // ~1,580 m NW along highland spur
+  northernBridge: latLonDegToVec(44, -8),        // Overland valley Forest -> North Pole Arctic
+  northPole: latLonDegToVec(90, 0),
+  northFrozenSpawn: latLonDegToVec(74, 24),
+  frozenLake: latLonDegToVec(73.2, 26.8),
+  southPole: latLonDegToVec(-90, 0),
+  southFrozenValley: latLonDegToVec(-72, 128),
+  mountainCordilleraNorth: latLonDegToVec(34, 25),
+  mountainPassSpawn: latLonDegToVec(12, 26),
+  mountainCordilleraSouth: latLonDegToVec(-14, 30),
+  desertCenter: latLonDegToVec(8, 76),
+  desertSpawn: latLonDegToVec(10, 68),
+  desertRuinTerrace: latLonDegToVec(10.12, 68.58), // Dry golden terrace ~102 m ENE along forward dune road
+  desertOasis: latLonDegToVec(12.4, 73.2),       // Offset oasis spring (~880 m from pass road)
+  desertMesa: latLonDegToVec(-6, 86),
+  easternLandBridgeN: latLonDegToVec(-14, 114),  // Broad coastal savanna corridor east of Desert
+  easternLandBridgeS: latLonDegToVec(-38, 134),  // Coastal ridge connecting to Southern Ice Continent
+  westernCoastSouth: latLonDegToVec(-44, -108),  // Antarctic Western Peninsula step
+  westernCoastMid: latLonDegToVec(-22, -62),     // Broad subtropical coastal belt & fjord headland
+  sapphireSpawn: latLonDegToVec(10.0, -31.55),   // Dry golden Sapphire Bay beach (~+2.2 m) facing NW open sea
+  harborPier: latLonDegToVec(10.35, -31.78),     // ~75 m NNW along smooth lapping shoreline surf (~-0.5 m)
+  harborShip1: latLonDegToVec(10.72, -32.06),    // Moored tall galleon prominently framed ~155 m NNW in bay
+  harborShip2: latLonDegToVec(11.65, -32.85),    // Second galleon sailing NW in deep Sapphire Ocean (~-45 m+)
+  islandAtollA: latLonDegToVec(-16, -142),       // Isolated deep-ocean reef island (non-wadeable)
+  islandAtollB: latLonDegToVec(24, 168),         // Isolated eastern deep-ocean volcanic isle
+};
 
-const FROZEN_ANCHOR = normVec(0.0, 0.99, 0.14);
-const FROZEN_LAKE_DIR = normVec(-0.14, 0.90, 0.413);
+const FOREST_PLATE_A = latLonDegToVec(14, -4);
+const FOREST_PLATE_B = latLonDegToVec(34, -10);
+const NORTH_BRIDGE_SPUR = latLonDegToVec(46, -6);
+const NORTHERN_DESERT_SPUR = latLonDegToVec(48, 62);
+const NORTHERN_WEST_SPUR = latLonDegToVec(50, -56);
 
-const MOUNTAIN_DIVIDE_A = normVec(0.55, 0.36, 0.753);
-const MOUNTAIN_PASS_DIR = normVec(0.57, 0.16, 0.806);
+const DESERT_PLATE_A = latLonDegToVec(8, 72);
+const DESERT_PLATE_B = latLonDegToVec(-2, 98);
+const EAST_BRIDGE_A = latLonDegToVec(-16, 114);
+const EAST_BRIDGE_B = latLonDegToVec(-42, 134);
+const EAST_BRIDGE_C = latLonDegToVec(-60, 148);
 
-const CORAL_ISLAND_A = normVec(-0.88, -0.02, 0.474);
-const CORAL_ISLAND_B = normVec(-0.92, 0.09, -0.382);
-const SOUTHERN_ARCHIPELAGO = normVec(-0.42, -0.70, -0.578);
+const WEST_BRIDGE_A = latLonDegToVec(-56, -124);
+const WEST_BRIDGE_B = latLonDegToVec(-34, -84);
+const WEST_BRIDGE_C = latLonDegToVec(-10, -46);
+const SAPPHIRE_HEADLAND = latLonDegToVec(10, -30);
+
+const ARCTIC_CAP = normVec(0, 1, 0);
+const ANTARCTIC_CAP = normVec(0, -1, 0);
+
+// MountainSpine points defining continuous passable divide between Forest and Desert
+const DIVIDE_N = latLonDegToVec(32, 24);
+const DIVIDE_C = latLonDegToVec(12, 26);
+const DIVIDE_S = latLonDegToVec(-10, 29);
 
 export const PLANET_REGIONS: Record<PlanetRegionId, PlanetRegionConfig> = {
   'forest-royal': {
     id: 'forest-royal',
     code: 'I · ROYAL HEARTLAND',
     name: 'Emerald Forest & Royal Lands',
-    subtitle: 'Temperate Highland & Citadel Outpost',
+    subtitle: '1:1 Royal Citadel Compound & Temperate Woodlands',
     description:
-      'Ancient Scots pines, royal citadel towers, and weathered northern keeps perched above sapphire bays on the sunlit equator.',
-    dir: [-0.04, 0.16, 0.986],
-    horseForwardHint: [0.94, 0.20, -0.01],
+      'Gallop across kilometers of Scots pines, rolling moss hills, monumental Royal Citadel walls overlooking the Sapphire Sea, and the weathered northern Forgotten Keep.',
+    dir: LANDMARKS_GEO.forestSpawn.toArray() as [number, number, number],
+    horseForwardHint: [0.95, 0.14, 0.08],
     skyTop: '#081b2f',
-    fogColor: '#0e2838',
-    sunDir: [45, 52, 82],
-    defaultOrbitDistance: 7.8,
+    fogColor: '#0f283a',
+    sunDir: [5800, 6200, 9200],
+    defaultOrbitDistance: 9.2,
   },
   'desert-dunes': {
     id: 'desert-dunes',
     code: 'II · SUNLIT EXANSE',
     name: 'Golden Dune Expanse & Oasis',
-    subtitle: 'Wind-Rippled Dunes, Sandstone Cliffs & Spring',
+    subtitle: 'Sweeping km-Scale Dunes, Sandstone Ruins & Oasis Lagoon',
     description:
-      'Ride across sweeping golden sand dunes, sandstone mesas, dry desert scrub, ancient sandstone ruins, and an emerald oasis spring.',
-    dir: [0.95, -0.04, 0.31],
-    horseForwardHint: [-0.36, 0.58, 0.73],
+      'Traverse vast wind-sculpted desert dunes, dry sandstone arches, canyon mesas, and an offset turquoise oasis ringed by palm groves.',
+    dir: LANDMARKS_GEO.desertSpawn.toArray() as [number, number, number],
+    horseForwardHint: [0.34, 0.22, -0.91],
     skyTop: '#1f2336',
     fogColor: '#3a2b1c',
-    sunDir: [92, 40, 30],
-    defaultOrbitDistance: 8.4,
+    sunDir: [9600, 4200, 3200],
+    defaultOrbitDistance: 9.5,
   },
   'frozen-glacier': {
     id: 'frozen-glacier',
-    code: 'III · ARCTIC CROWN',
-    name: 'Frostcrown Glacier & Peaks',
-    subtitle: 'Snow Pines, Ice Spires & Frozen Lake',
+    code: 'III · BIPOLAR CROWNS',
+    name: 'Frostcrown & Antarctic Glaciers',
+    subtitle: 'Permanent North & South Polar Ice Continents',
     description:
-      'Traverse frosted pine ridges overlooking translucent glacier spires, frozen highland ice, and snow-swept northern mountain peaks.',
-    dir: [-0.06, 0.92, 0.387],
-    horseForwardHint: [-0.55, -0.25, 0.79],
+      'Explore both polar glacier continents—crystalline ice cathedrals, frozen lakes, snow-draped pine taiga, and overland ice bridges crossing (+90° N) and (-90° S).',
+    dir: LANDMARKS_GEO.northFrozenSpawn.toArray() as [number, number, number],
+    horseForwardHint: [-0.52, -0.18, 0.84],
     skyTop: '#071a30',
-    fogColor: '#122c42',
-    sunDir: [34, 82, 48],
-    defaultOrbitDistance: 8.2,
+    fogColor: '#133048',
+    sunDir: [3400, 8800, 4600],
+    defaultOrbitDistance: 9.4,
   },
   'sapphire-ocean': {
     id: 'sapphire-ocean',
     code: 'IV · CORAL ARCHIPELAGO',
     name: 'Sapphire Ocean & Reef Isles',
-    subtitle: 'Spherical Ocean Waves, Coastal Cliffs & Shoals',
+    subtitle: 'Deep Planetary Seas, Gentle Coral Beaches & Galleons',
     description:
-      'Explore sunlit tropical island beaches, wooden piers, moored ships, shallow coral reefs, and spherical waves wrapping the entire globe.',
-    dir: [-0.962, -0.172, 0.211],
-    horseForwardHint: [0.06, -0.92, -0.39],
-    skyTop: '#061d34',
-    fogColor: '#0a2b40',
-    sunDir: [-65, 38, 72],
-    defaultOrbitDistance: 8.6,
+      'Follow gentle golden coastal shelves along multi-kilometer sapphire bays, weathered harbor piers, offshore tall ships, reef clusters, and deep oceanic horizons.',
+    dir: LANDMARKS_GEO.sapphireSpawn.toArray() as [number, number, number],
+    horseForwardHint: [-0.48, 0.75, -0.45],
+    skyTop: '#082542',
+    fogColor: '#0b2d44',
+    sunDir: [-6800, 4600, 7400],
+    defaultOrbitDistance: 9.5,
   },
   'mountain-caverns': {
     id: 'mountain-caverns',
     code: 'V · CONTINENTAL DIVIDE',
     name: 'Highland Peaks & Cavern Pass',
-    subtitle: 'Alpine Cordillera & Ancient Rock Arches',
+    subtitle: 'Alpine Cordillera (+920 m Peaks) & Carved Pass',
     description:
-      'Gallop through rugged granite passes and natural rock arches dividing the Emerald Forest, Sunlit Desert, and Frozen Crown.',
-    dir: [0.54, 0.17, 0.824],
-    horseForwardHint: [0.35, 0.68, -0.64],
-    skyTop: '#0c1f33',
-    fogColor: '#182b3a',
-    sunDir: [58, 56, 64],
-    defaultOrbitDistance: 8.6,
+      'Ride through an immense granite mountain pass carved between alpine summits, ancient root arches, and glacial snowlines linking Forest and Desert.',
+    dir: LANDMARKS_GEO.mountainPassSpawn.toArray() as [number, number, number],
+    horseForwardHint: [-0.76, 0.61, 0.23],
+    skyTop: '#16324d',
+    fogColor: '#192d3d',
+    sunDir: [6400, 6000, 6800],
+    defaultOrbitDistance: 9.6,
   },
 };
 
@@ -264,7 +322,7 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
-/** Deterministic seamless 3D lattice noise over R^3 (zero cube-face or pole seams). */
+/** Seamless 3D lattice noise over R^3 (zero cube-face or polar seams). */
 export function valueNoise3D(x: number, y: number, z: number): number {
   const ix = Math.floor(x);
   const iy = Math.floor(y);
@@ -299,7 +357,7 @@ export function fbm3D(x: number, y: number, z: number, octaves = 4): number {
   let freq = 1.0;
   for (let i = 0; i < octaves; i++) {
     sum += amp * valueNoise3D(x * freq, y * freq, z * freq);
-    freq *= 2.07;
+    freq *= 2.09;
     amp *= 0.48;
   }
   return sum;
@@ -322,99 +380,208 @@ function dotV(dx: number, dy: number, dz: number, v: THREE.Vector3): number {
   return dx * v.x + dy * v.y + dz * v.z;
 }
 
-/** Deterministic spherical planet heightfield & biome distribution evaluated purely on S^2. */
+function plateMask(dx: number, dy: number, dz: number, center: THREE.Vector3, innerDot: number, outerDot: number, warp: number): number {
+  return smoothstep(outerDot, innerDot, dotV(dx, dy, dz, center) + warp);
+}
+
+/** Minimum chord-distance ridge along geodesic segments A-B-C for non-linear curved land/mountain spines. */
+function spineMask(dx: number, dy: number, dz: number, a: THREE.Vector3, b: THREE.Vector3, halfWidthRad: number, warp: number): number {
+  const vx = b.x - a.x, vy = b.y - a.y, vz = b.z - a.z;
+  const lenSq = vx * vx + vy * vy + vz * vz || 1;
+  const t = Math.max(0, Math.min(1, ((dx - a.x) * vx + (dy - a.y) * vy + (dz - a.z) * vz) / lenSq));
+  const px = a.x + t * vx, py = a.y + t * vy, pz = a.z + t * vz;
+  const pLen = Math.hypot(px, py, pz) || 1;
+  const ang = Math.acos(Math.max(-1, Math.min(1, (dx * px + dy * py + dz * pz) / pLen)));
+  return 1.0 - smoothstep(halfWidthRad * 0.45, halfWidthRad, ang + warp);
+}
+
+/**
+ * Continuous 10,000 m spherical planetary heightfield & multi-biome masks evaluated strictly on S^2.
+ * Includes North & South Polar Ice Continents, wide gentle coastal shelves, deep 40% oceans,
+ * isolated ocean islands, and an unbroken 360° overland path across all 5 regions & both poles.
+ */
 export function samplePlanetSurface(dx: number, dy: number, dz: number): PlanetSurfaceSample {
-  const macroNoise = fbm3D(dx * 2.4 + 3.1, dy * 2.4 - 1.7, dz * 2.4 + 5.2, 4);
-  const detailNoise = fbm3D(dx * 7.5 + 9.2, dy * 7.5 + 2.4, dz * 7.5 - 4.1, 3);
-  const ridgeVal = ridged3D(dx * 3.8 - 2.2, dy * 3.8 + 4.0, dz * 3.8 + 1.5, 3);
+  // Multi-band planetary noise (continent ~4,500m, valley ~1,400m, dune ~210m, walkable ripple ~35m)
+  const plateNoise = fbm3D(dx * 2.2 + 2.7, dy * 2.2 - 1.4, dz * 2.2 + 4.9, 3);
+  const regionNoise = fbm3D(dx * 6.8 - 3.1, dy * 6.8 + 1.9, dz * 6.8 - 2.3, 3);
+  const duneNoise = fbm3D(dx * 46.0 + 7.2, dy * 46.0 - 4.1, dz * 46.0 + 2.8, 3);
+  const microNoise = fbm3D(dx * 240.0 + 1.1, dy * 240.0 + 5.7, dz * 240.0 - 3.6, 2);
+  const mountRidge = ridged3D(dx * 8.5 - 1.6, dy * 8.5 + 3.4, dz * 8.5 + 0.9, 3);
 
-  // Continental provenance masks (seamless dot products perturbed gently with 3D FBM)
-  const wNoise = macroNoise * 0.11;
-  const dForest = dotV(dx, dy, dz, FOREST_ANCHOR) + wNoise;
-  const dDesert = dotV(dx, dy, dz, DESERT_ANCHOR) + wNoise * 0.9;
-  const dFrozen = Math.max(dotV(dx, dy, dz, FROZEN_ANCHOR), dy * 1.04) + wNoise * 0.85;
+  const wCoast = plateNoise * 0.085 + regionNoise * 0.025;
 
-  const forestCont = smoothstep(0.46, 0.76, dForest);
-  const desertCont = smoothstep(0.46, 0.75, dDesert);
-  const frozenCont = smoothstep(0.55, 0.80, dFrozen);
+  // 1. Core Continental Crusts
+  const forestPlate = Math.max(
+    plateMask(dx, dy, dz, FOREST_PLATE_A, 0.92, 0.72, wCoast),
+    plateMask(dx, dy, dz, FOREST_PLATE_B, 0.94, 0.80, wCoast),
+    spineMask(dx, dy, dz, LANDMARKS_GEO.forestSpawn, SAPPHIRE_HEADLAND, 0.22, wCoast * 0.45)
+  );
+  const desertPlate = Math.max(
+    plateMask(dx, dy, dz, DESERT_PLATE_A, 0.90, 0.68, wCoast),
+    plateMask(dx, dy, dz, DESERT_PLATE_B, 0.92, 0.75, wCoast)
+  );
 
-  // Archipelago islands in Sapphire Ocean
-  const islandA = smoothstep(0.90, 0.968, dotV(dx, dy, dz, CORAL_ISLAND_A) + macroNoise * 0.04);
-  const islandB = smoothstep(0.905, 0.972, dotV(dx, dy, dz, CORAL_ISLAND_B) + macroNoise * 0.04);
-  const islandC = smoothstep(0.89, 0.965, dotV(dx, dy, dz, SOUTHERN_ARCHIPELAGO) + macroNoise * 0.05);
-  const atollMask = Math.max(islandA, islandB, islandC);
+  // 2. Permanent North Arctic & South Antarctic Ice Continents (strictly polar/high-latitude frosted belts)
+  const northCap = smoothstep(0.68, 0.86, dy + wCoast * 0.75);
+  const southCap = smoothstep(0.70, 0.88, -dy + wCoast * 0.75);
+  const arcticBridgeForest = spineMask(dx, dy, dz, LANDMARKS_GEO.forestSpawn, NORTH_BRIDGE_SPUR, 0.22, wCoast * 0.6);
+  const arcticBridgeDesert = spineMask(dx, dy, dz, DESERT_PLATE_A, NORTHERN_DESERT_SPUR, 0.20, wCoast * 0.6);
+  const arcticBridgeWest = spineMask(dx, dy, dz, SAPPHIRE_HEADLAND, NORTHERN_WEST_SPUR, 0.22, wCoast * 0.6);
+  const northPolarSystem = Math.max(
+    northCap,
+    plateMask(dx, dy, dz, ARCTIC_CAP, 0.85, 0.66, wCoast),
+    arcticBridgeForest * 0.82,
+    arcticBridgeDesert * 0.80,
+    arcticBridgeWest * 0.82
+  );
 
-  // Tighter tectonic mountain divide separating Forest / Desert / Frozen
-  const dMount = Math.max(dotV(dx, dy, dz, MOUNTAIN_DIVIDE_A), dotV(dx, dy, dz, MOUNTAIN_PASS_DIR) * 0.96) + macroNoise * 0.04;
-  const mountCordillera = smoothstep(0.84, 0.96, dMount);
-  const passCarve = smoothstep(0.94, 0.992, dotV(dx, dy, dz, MOUNTAIN_PASS_DIR));
+  // 3. Natural Winding Land Bridges (Southern bridge meets Sapphire Headland cleanly south of the bay!)
+  const eastBridge = Math.max(
+    spineMask(dx, dy, dz, DESERT_PLATE_B, EAST_BRIDGE_A, 0.27, wCoast * 0.55),
+    spineMask(dx, dy, dz, EAST_BRIDGE_A, EAST_BRIDGE_B, 0.25, wCoast * 0.55),
+    spineMask(dx, dy, dz, EAST_BRIDGE_B, EAST_BRIDGE_C, 0.25, wCoast * 0.55),
+    spineMask(dx, dy, dz, EAST_BRIDGE_C, LANDMARKS_GEO.southFrozenValley, 0.26, wCoast * 0.55)
+  );
+  const westBridge = Math.max(
+    spineMask(dx, dy, dz, LANDMARKS_GEO.southFrozenValley, WEST_BRIDGE_A, 0.24, wCoast * 0.55),
+    spineMask(dx, dy, dz, WEST_BRIDGE_A, WEST_BRIDGE_B, 0.23, wCoast * 0.55),
+    spineMask(dx, dy, dz, WEST_BRIDGE_B, WEST_BRIDGE_C, 0.23, wCoast * 0.55),
+    spineMask(dx, dy, dz, WEST_BRIDGE_C, SAPPHIRE_HEADLAND, 0.22, wCoast * 0.45)
+  );
+  const southPolarSystem = Math.max(
+    southCap,
+    plateMask(dx, dy, dz, ANTARCTIC_CAP, 0.86, 0.68, wCoast),
+    eastBridge * 0.86,
+    westBridge * 0.86
+  );
 
-  // Compact sunken oasis spring inside Desert
-  const dOasis = dotV(dx, dy, dz, OASIS_CENTER_DIR);
-  const oasisBowl = smoothstep(0.988, 0.997, dOasis);
+  // 4. Mountain Divide Spine & Carved Pass (continuous road Forest <-> Desert)
+  const cordilleraSpine = Math.max(
+    spineMask(dx, dy, dz, DIVIDE_N, DIVIDE_C, 0.20, wCoast * 0.45),
+    spineMask(dx, dy, dz, DIVIDE_C, DIVIDE_S, 0.21, wCoast * 0.45)
+  );
+  const passOpening = smoothstep(0.9962, 0.9988, dotV(dx, dy, dz, LANDMARKS_GEO.mountainPassSpawn));
 
-  // Frozen glacial lake basin inside Frozen Continent
-  const dFrozenLake = dotV(dx, dy, dz, FROZEN_LAKE_DIR);
-  const frozenLakeMask = smoothstep(0.955, 0.994, dFrozenLake);
+  // 5. Sapphire Bay Headland Coast & Open Western Ocean Shelf
+  const sapphirePeninsula = plateMask(dx, dy, dz, SAPPHIRE_HEADLAND, 0.996, 0.985, wCoast * 0.18);
+  const sapphireBaySeaCut = smoothstep(0.99972, 0.99993, dotV(dx, dy, dz, LANDMARKS_GEO.harborShip2));
 
-  // Land vs Ocean base continental elevation
-  const rawLandPresence = Math.min(1.0, forestCont * 1.05 + desertCont * 1.05 + frozenCont * 1.05 + atollMask);
-  let height = -5.6 + macroNoise * 1.85 + rawLandPresence * 8.0;
+  // 6. Isolated Deep-Ocean Islands (~separated across deep seas)
+  const islandA = smoothstep(0.985, 0.994, dotV(dx, dy, dz, LANDMARKS_GEO.islandAtollA) + regionNoise * 0.008);
+  const islandB = smoothstep(0.986, 0.995, dotV(dx, dy, dz, LANDMARKS_GEO.islandAtollB) + regionNoise * 0.008);
+  const offshoreAtolls = Math.max(islandA, islandB);
 
-  // Emerald Forest rolling hills + flattened Royal Citadel plateau
-  if (forestCont > 0.01) {
-    height += forestCont * (0.65 + detailNoise * 0.45);
-    const royalFlat = smoothstep(0.962, 0.994, dotV(dx, dy, dz, ROYAL_PLATEAU_DIR));
-    height = lerp(height, 2.95, royalFlat * 0.92);
-    const ancientSpur = smoothstep(0.968, 0.995, dotV(dx, dy, dz, ANCIENT_KEEP_DIR));
-    height = lerp(height, 3.65, ancientSpur * 0.86);
+  // 7. Combine Continental Crust -> Gentle Shelf -> Ocean Trenches
+  const crustRaw = Math.max(
+    forestPlate,
+    desertPlate,
+    northPolarSystem,
+    southPolarSystem,
+    cordilleraSpine,
+    sapphirePeninsula,
+    offshoreAtolls
+  );
+
+  // Gentle continental coastline curve: broad shallow shelves (`-3m..+14m`) eliminate steep vertical beach cliffs!
+  const isLand = smoothstep(0.18, 0.52, crustRaw);
+  const deepOceanFloor = -265.0 + plateNoise * 135.0 + regionNoise * 28.0;
+  let height = lerp(deepOceanFloor, 18.0 + regionNoise * 14.0, isLand);
+
+  // Emerald Forest rolling fertile valleys + level Citadel Plaza + Ancient Keep plateau
+  if (forestPlate > 0.05) {
+    const forestMask = smoothstep(0.15, 0.75, forestPlate);
+    height += forestMask * (18.0 + regionNoise * 18.0 + duneNoise * 4.5 + microNoise * 0.55);
+    const citadelPad = smoothstep(0.99945, 0.99990, dotV(dx, dy, dz, LANDMARKS_GEO.royalCitadel));
+    height = lerp(height, 44.0, citadelPad * 0.95);
+    const ancientPad = smoothstep(0.99935, 0.99988, dotV(dx, dy, dz, LANDMARKS_GEO.ancientKeep));
+    height = lerp(height, 68.0, ancientPad * 0.92);
   }
 
-  // Desert Continent wind-rippled dunes & flat-topped sandstone mesas
-  if (desertCont > 0.01) {
-    const duneWave = Math.sin(dx * 22.0 + dz * 16.0 + macroNoise * 3.8);
-    const duneCrests = 1.0 - Math.abs(duneWave);
-    const mesa = smoothstep(0.95, 0.99, dotV(dx, dy, dz, DESERT_MESA_DIR));
-    height += desertCont * (duneCrests * 2.1 + detailNoise * 0.4 + mesa * 3.0);
-    height = lerp(height, -0.82, oasisBowl * 0.92);
+  // Highland Cordillera Mountains (+580m..+920m summits) with wide walkable Mountain Pass (+95m..+130m)
+  if (cordilleraSpine > 0.02) {
+    const mMask = smoothstep(0.08, 0.85, cordilleraSpine);
+    const alpinePeaks = mMask * (240.0 + mountRidge * 640.0 + regionNoise * 55.0);
+    height += alpinePeaks * (1.0 - passOpening * 0.88);
+    height = lerp(height, 108.0 + duneNoise * 3.5, passOpening * 0.88);
   }
 
-  // Frozen Continent smoothed glacier peaks + frozen flat lake
-  if (frozenCont > 0.01) {
-    height += frozenCont * (ridgeVal * 2.25 + detailNoise * 0.42);
-    height = lerp(height, 2.85, frozenLakeMask * 0.92);
+  // Golden Desert Dunes (`+12m..+68m` wavelength dunes) + Red Sandstone Mesas (`+190m`) + Offset Oasis Pool (`-2.4m`)
+  const oasisDistDot = dotV(dx, dy, dz, LANDMARKS_GEO.desertOasis);
+  const oasisBowl = smoothstep(0.9988, 0.99985, oasisDistDot);
+  if (desertPlate > 0.05) {
+    const dMask = smoothstep(0.15, 0.78, desertPlate);
+    const duneWave = Math.sin((dx * 0.65 + dz * 0.76) * 285.0 + plateNoise * 7.5 + regionNoise * 4.0);
+    const duneCrest = 1.0 - Math.abs(duneWave);
+    const mesa = smoothstep(0.992, 0.9975, dotV(dx, dy, dz, LANDMARKS_GEO.desertMesa));
+    height += dMask * (16.0 + duneCrest * 36.0 + duneNoise * 8.0 + microNoise * 0.65 + mesa * 155.0);
+    // Dry flat ruin terrace cleanly clear of oasis basin slope
+    const ruinPad = smoothstep(0.99955, 0.99992, dotV(dx, dy, dz, LANDMARKS_GEO.desertRuinTerrace));
+    height = lerp(height, 36.0, ruinPad * 0.94);
+    height = lerp(height, -2.6, oasisBowl * 0.94);
   }
 
-  // Continental mountain chain + carved pass for horseback traversal
-  if (mountCordillera > 0.01) {
-    const peakBoost = mountCordillera * (ridgeVal * 4.4 + 1.8) * (1.0 - passCarve * 0.72);
-    height += peakBoost;
-    height = lerp(height, 3.25, passCarve * 0.74);
+  // Bipolar Arctic & Antarctic Snowfields strictly poleward of mid-latitudes (no tropical glacier bleed!)
+  const frozenCont = Math.max(
+    northCap,
+    southCap,
+    smoothstep(-0.46, -0.72, dy) * 0.92,
+    smoothstep(0.56, 0.76, dy) * 0.92
+  );
+  const frozenLakeMask = smoothstep(0.9988, 0.9998, dotV(dx, dy, dz, LANDMARKS_GEO.frozenLake));
+  if (frozenCont > 0.04) {
+    height += frozenCont * (38.0 + mountRidge * 290.0 + duneNoise * 6.5 + microNoise * 0.5);
+    const nPoleSmooth = smoothstep(0.97, 0.996, dy);
+    const sPoleSmooth = smoothstep(0.97, 0.996, -dy);
+    height = lerp(height, 118.0 + duneNoise * 3.5, Math.max(nPoleSmooth, sPoleSmooth) * 0.72);
+    height = lerp(height, 92.0, frozenLakeMask * 0.92);
   }
 
-  // Coral archipelago islands
-  if (atollMask > 0.01) {
-    height += atollMask * (2.2 + ridgeVal * 1.15);
+  // Sapphire Bay gentle sandy beach -> open NW ocean cove (clear dry foreground & shallow pier!)
+  const sapphireChannelStart = latLonDegToVec(10.62, -32.02);
+  const sapphireOpenChannel = spineMask(dx, dy, dz, sapphireChannelStart, LANDMARKS_GEO.harborShip2, 0.026, 0.0);
+  const harborMouth = smoothstep(0.99990, 0.999975, dotV(dx, dy, dz, LANDMARKS_GEO.harborShip1));
+  const pierWaterSlope = smoothstep(0.999965, 0.999992, dotV(dx, dy, dz, LANDMARKS_GEO.harborPier));
+  const bayCoastRamp = smoothstep(0.99995, 0.999992, dotV(dx, dy, dz, LANDMARKS_GEO.sapphireSpawn));
+  if (harborMouth > 0.01 || sapphireBaySeaCut > 0.01 || sapphireOpenChannel > 0.02) {
+    const cut = Math.max(harborMouth, sapphireBaySeaCut, sapphireOpenChannel * 0.94);
+    height = lerp(height, -28.0, cut * 0.96);
+  }
+  if (pierWaterSlope > 0.01) {
+    height = lerp(height, -0.35, pierWaterSlope * 0.90);
+  }
+  if (bayCoastRamp > 0.01) {
+    height = lerp(height, 2.25 + duneNoise * 0.35, bayCoastRamp * 0.95);
   }
 
-  // Subtle submerged reef shelf bands near coasts
-  const shoreBand = Math.exp(-Math.pow((height + 0.55) / 1.15, 2.0));
-  const coralShoal = shoreBand * (1.0 - frozenCont) * (0.45 + 0.55 * smoothstep(-0.2, 0.4, macroNoise));
-  const beachSand =
-    Math.exp(-Math.pow((height - 0.15) / 0.85, 2.0)) *
-    (1.0 - frozenCont) *
-    Math.max(0.2, 1.0 - mountCordillera);
+  if (offshoreAtolls > 0.05) {
+    height = lerp(height, 22.0 + mountRidge * 85.0, offshoreAtolls);
+  }
 
-  // Biome surface material weights (clean continental isolation)
-  const snowSuppr = 1.0 - smoothstep(0.16, 0.48, frozenCont);
-  const forestW = Math.max(0, (forestCont * (1.0 - mountCordillera * 0.88) + atollMask * 0.45 + oasisBowl * 0.95) * snowSuppr);
-  const desertW = Math.max(0, desertCont * (1.0 - oasisBowl * 0.82) * (1.0 - frozenCont) * (1.0 - mountCordillera * 0.92));
-  const frozenW = Math.max(0, frozenCont + smoothstep(6.6, 9.5, height) * 0.65);
-  const oceanW = smoothstep(0.15, -2.1, height);
+  // Smooth beach & shallow coral shoal weights tuned for multi-hundred-meter coastal transitions
+  const coralShoal = Math.exp(-Math.pow((height + 3.2) / 5.5, 2.0)) * (1.0 - frozenCont * 0.85);
+  const beachSand = Math.max(
+    Math.exp(-Math.pow((height - 0.8) / 4.2, 2.0)) * (1.0 - frozenCont * 0.9) * Math.max(0.25, 1.0 - cordilleraSpine),
+    bayCoastRamp * 0.88
+  );
+
+  const highLatFrost = smoothstep(0.56, 0.80, Math.abs(dy) + wCoast * 0.5);
+  const snowSuppr = 1.0 - smoothstep(0.18, 0.55, Math.max(frozenCont, highLatFrost));
+  const forestW = Math.max(
+    0,
+    (forestPlate * (1.0 - cordilleraSpine * 0.96) + offshoreAtolls * 0.5 + oasisBowl * 0.95 + sapphirePeninsula * 0.4) *
+    snowSuppr *
+    (1.0 - bayCoastRamp * 0.85) *
+    (1.0 - smoothstep(0.25, 0.65, desertPlate) * (1.0 - oasisBowl))
+  );
+  const desertW = Math.max(
+    0,
+    desertPlate * (1.0 - oasisBowl * 0.82) * (1.0 - highLatFrost) * (1.0 - cordilleraSpine * 0.88)
+  );
+  const frozenW = Math.max(0, Math.max(frozenCont, highLatFrost * smoothstep(0.0, 2.0, height), smoothstep(420.0, 680.0, height) * 0.85));
+  const oceanW = smoothstep(0.5, -18.0, height);
   const rockW = Math.max(
-    mountCordillera * 0.98,
-    smoothstep(5.9, 8.6, height) * (1.0 - desertCont * 0.55),
-    smoothstep(0.972, 0.996, dotV(dx, dy, dz, ANCIENT_KEEP_DIR)) * 0.42
+    cordilleraSpine * 0.98 * (1.0 - passOpening * 0.35),
+    smoothstep(180.0, 420.0, height) * (1.0 - desertPlate * 0.55)
   );
 
   return {
@@ -434,27 +601,49 @@ export function samplePlanetSurface(dx: number, dy: number, dz: number): PlanetS
   };
 }
 
-/** Finite-difference surface normal directly in R^3 so neighbouring Cube-Sphere chunks share identical normals. */
+/** Finite-difference surface normal directly in R^3 over 2.5m tangent baseline on R=10,000m sphere. */
 export function samplePlanetNormal(dx: number, dy: number, dz: number, target = new THREE.Vector3()): THREE.Vector3 {
-  const eps = 0.008;
-  const dir = new THREE.Vector3(dx, dy, dz).normalize();
-  const ref = Math.abs(dir.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
-  const t1 = new THREE.Vector3().crossVectors(ref, dir).normalize();
-  const t2 = new THREE.Vector3().crossVectors(dir, t1).normalize();
+  const eps = 0.00025; // ~2.5 m tangent baseline on R = 10,000 m sphere
+  const invL = 1 / (Math.hypot(dx, dy, dz) || 1);
+  const nx = dx * invL, ny = dy * invL, nz = dz * invL;
+  const rx = Math.abs(ny) < 0.9 ? 0 : 1;
+  const ry = Math.abs(ny) < 0.9 ? 1 : 0;
+  // t1 = norm(ref x dir)
+  let t1x = ry * nz - 0 * ny;
+  let t1y = 0 * nx - rx * nz;
+  let t1z = rx * ny - ry * nx;
+  const t1L = 1 / (Math.hypot(t1x, t1y, t1z) || 1);
+  t1x *= t1L; t1y *= t1L; t1z *= t1L;
+  // t2 = dir x t1
+  const t2x = ny * t1z - nz * t1y;
+  const t2y = nz * t1x - nx * t1z;
+  const t2z = nx * t1y - ny * t1x;
 
-  const p0 = dir.clone().multiplyScalar(samplePlanetSurface(dir.x, dir.y, dir.z).radius);
+  const r0 = samplePlanetSurface(nx, ny, nz).radius;
+  const p0x = nx * r0, p0y = ny * r0, p0z = nz * r0;
 
-  const d1 = dir.clone().addScaledVector(t1, eps).normalize();
-  const p1 = d1.clone().multiplyScalar(samplePlanetSurface(d1.x, d1.y, d1.z).radius);
+  let d1x = nx + t1x * eps, d1y = ny + t1y * eps, d1z = nz + t1z * eps;
+  const d1L = 1 / Math.hypot(d1x, d1y, d1z);
+  d1x *= d1L; d1y *= d1L; d1z *= d1L;
+  const r1 = samplePlanetSurface(d1x, d1y, d1z).radius;
 
-  const d2 = dir.clone().addScaledVector(t2, eps).normalize();
-  const p2 = d2.clone().multiplyScalar(samplePlanetSurface(d2.x, d2.y, d2.z).radius);
+  let d2x = nx + t2x * eps, d2y = ny + t2y * eps, d2z = nz + t2z * eps;
+  const d2L = 1 / Math.hypot(d2x, d2y, d2z);
+  d2x *= d2L; d2y *= d2L; d2z *= d2L;
+  const r2 = samplePlanetSurface(d2x, d2y, d2z).radius;
 
-  const edge1 = p1.sub(p0);
-  const edge2 = p2.sub(p0);
-  target.crossVectors(edge1, edge2).normalize();
-  if (target.dot(dir) < 0) target.negate();
-  return target;
+  const e1x = d1x * r1 - p0x, e1y = d1y * r1 - p0y, e1z = d1z * r1 - p0z;
+  const e2x = d2x * r2 - p0x, e2y = d2y * r2 - p0y, e2z = d2z * r2 - p0z;
+
+  let cx = e1y * e2z - e1z * e2y;
+  let cy = e1z * e2x - e1x * e2z;
+  let cz = e1x * e2y - e1y * e2x;
+  const cL = 1 / (Math.hypot(cx, cy, cz) || 1);
+  cx *= cL; cy *= cL; cz *= cL;
+  if (cx * nx + cy * ny + cz * nz < 0) {
+    cx = -cx; cy = -cy; cz = -cz;
+  }
+  return target.set(cx, cy, cz);
 }
 
 /** Equal-area spherified cube mapping: converts cube-face grid (u, v in [-1,1]) to seamless unit sphere S^2. */
@@ -480,111 +669,53 @@ export function cubeFaceUvToSphereDir(face: number, u: number, v: number): [numb
   return [sx * inv, sy * inv, sz * inv];
 }
 
-/** Determine the active geographic region on the sphere from any unit vector. */
-export function getPlanetRegionAtDir(dir: THREE.Vector3): PlanetRegionId {
-  const candidates: Array<[PlanetRegionId, THREE.Vector3]> = [
-    ['forest-royal', FOREST_ANCHOR],
-    ['desert-dunes', DESERT_ANCHOR],
-    ['frozen-glacier', FROZEN_ANCHOR],
-    ['mountain-caverns', MOUNTAIN_PASS_DIR],
-  ];
-  let best: PlanetRegionId = 'sapphire-ocean';
-  let bestScore = 0.42;
-  for (const [id, anchor] of candidates) {
-    const score = dir.dot(anchor);
-    if (score > bestScore) {
-      bestScore = score;
-      best = id;
-    }
+/** Inverse project a unit vector onto candidate cube faces' approximate (u, v) for spatial grid queries. */
+export function sphereDirToCubeFaceUv(face: number, dir: THREE.Vector3): [number, number, number] {
+  let primary = 1, rawU = 0, rawV = 0;
+  switch (face) {
+    case 0: primary = dir.x; rawU = -dir.z; rawV = dir.y; break;
+    case 1: primary = -dir.x; rawU = dir.z; rawV = dir.y; break;
+    case 2: primary = dir.y; rawU = dir.x; rawV = -dir.z; break;
+    case 3: primary = -dir.y; rawU = dir.x; rawV = dir.z; break;
+    case 4: primary = dir.z; rawU = dir.x; rawV = dir.y; break;
+    default: primary = -dir.z; rawU = -dir.x; rawV = dir.y; break;
   }
-  const surf = samplePlanetSurface(dir.x, dir.y, dir.z);
-  if (surf.height < -0.25 && surf.oasisBowl < 0.3) return 'sapphire-ocean';
-  if (surf.biomes.frozen > 0.55) return 'frozen-glacier';
-  if (surf.biomes.mountainRock > 0.65 && dir.dot(MOUNTAIN_DIVIDE_A) > 0.68) return 'mountain-caverns';
-  return best;
+  const denom = Math.max(0.15, primary);
+  return [primary, rawU / denom, rawV / denom];
 }
 
-/** Deterministic seeded scatter & landmark placement around the curved sphere surface. */
-export function generatePlanetWorldLayout(quality: 'low' | 'medium' | 'high'): PlanetWorldLayout {
+/** Active regional telemetry identity resolved directly from surface biome & geography on S^2. */
+export function getPlanetRegionAtDir(dir: THREE.Vector3): PlanetRegionId {
+  const surf = samplePlanetSurface(dir.x, dir.y, dir.z);
+  if (surf.height < -0.8 && surf.oasisBowl < 0.3) return 'sapphire-ocean';
+  if (surf.biomes.frozen > 0.48 || Math.abs(dir.y) > 0.72) return 'frozen-glacier';
+  if (surf.biomes.mountainRock > 0.52) return 'mountain-caverns';
+  if (surf.biomes.desert > 0.45) return 'desert-dunes';
+  if (dir.dot(LANDMARKS_GEO.sapphireSpawn) > 0.88 && surf.height < 18.0) return 'sapphire-ocean';
+  return 'forest-royal';
+}
+
+/** Generate persistent 1:1 macro continental landmarks, fortress plazas, ships & compound hitboxes. */
+export function generatePlanetMacroLayout(): PlanetMacroLayout {
   let seed = 7919421;
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
 
-  // 26 uniform Fibonacci sphere sector centers for clean hemisphere/sector culling & LOD
-  const sectorCenters: THREE.Vector3[] = [];
-  const golden = Math.PI * (3 - Math.sqrt(5));
-  for (let i = 0; i < 26; i++) {
-    const y = 1 - (i / 25) * 2;
-    const r = Math.sqrt(Math.max(0, 1 - y * y));
-    const th = golden * i;
-    sectorCenters.push(new THREE.Vector3(Math.cos(th) * r, y, Math.sin(th) * r));
-  }
-
-  const nearestSector = (d: THREE.Vector3): number => {
-    let best = 0;
-    let bestDot = -2;
-    for (let i = 0; i < sectorCenters.length; i++) {
-      const dp = d.dot(sectorCenters[i]);
-      if (dp > bestDot) {
-        bestDot = dp;
-        best = i;
-      }
-    }
-    return best;
-  };
-
   const placements: Record<PlanetAssetKey, PlanetPropPlacement[]> = {
-    forest_pine: [],
-    forest_fir: [],
-    forest_jacaranda: [],
-    forest_fern: [],
-    forest_shrub: [],
-    royal_tower: [],
-    royal_horse_statue: [],
-    royal_gothic_statue: [],
-    ancient_fort_gate: [],
-    ancient_fort_wall: [],
-    ancient_ruin_01: [],
-    ancient_ruin_02: [],
-    mountain_massif: [],
-    mountain_cavern_cliff: [],
-    mountain_root_arch: [],
-    mountain_crag: [],
-    mountain_boulder: [],
-    desert_quiver_tree: [],
-    desert_cliff: [],
-    desert_boulder: [],
-    desert_scrub_bush: [],
-    desert_dry_bush: [],
-    desert_ruin_gate: [],
-    oasis_palm: [],
-    oasis_fern: [],
-    frozen_snow_pine: [],
-    frozen_glacier_spire: [],
-    coastal_cliff: [],
-    coastal_cliff_arch: [],
-    coastal_reef_shelf: [],
-    coastal_island_tree: [],
-    coastal_reef_rock: [],
-    coastal_coral_cluster: [],
-    coastal_shell: [],
-    harbor_pier: [],
-    harbor_ship: [],
+    forest_pine: [], forest_fir: [], forest_jacaranda: [], forest_fern: [], forest_shrub: [],
+    royal_tower: [], royal_gate_wall: [], royal_wall_thick: [], royal_horse_statue: [], royal_gothic_statue: [],
+    ancient_fort_gate: [], ancient_fort_wall: [], ancient_ruin_01: [], ancient_ruin_02: [],
+    mountain_massif: [], mountain_cavern_cliff: [], mountain_root_arch: [], mountain_crag: [], mountain_boulder: [],
+    desert_quiver_tree: [], desert_cliff: [], desert_boulder: [], desert_scrub_bush: [], desert_dry_bush: [],
+    desert_ruin_gate: [], oasis_palm: [], oasis_fern: [],
+    frozen_snow_pine: [], frozen_glacier_spire: [],
+    coastal_cliff: [], coastal_cliff_arch: [], coastal_reef_shelf: [], coastal_island_tree: [],
+    coastal_reef_rock: [], coastal_coral_cluster: [], coastal_shell: [], harbor_pier: [], harbor_ship: [],
   };
 
   const obstacles: PlanetObstacle[] = [];
-
-  const spawnClearPoints = Object.values(PLANET_REGIONS).flatMap((r) => {
-    const sp = new THREE.Vector3(...r.dir).normalize();
-    const fwd = new THREE.Vector3(...r.horseForwardHint)
-      .addScaledVector(sp, -new THREE.Vector3(...r.horseForwardHint).dot(sp))
-      .normalize();
-    const camSpot = sp.clone().addScaledVector(fwd, -(r.defaultOrbitDistance / PLANET_SEA_RADIUS)).normalize();
-    return [sp, camSpot];
-  });
-  const isNearSpawn = (d: THREE.Vector3) => spawnClearPoints.some((sp) => sp.distanceTo(d) < 0.145);
 
   const placeProp = (
     key: PlanetAssetKey,
@@ -603,7 +734,6 @@ export function generatePlanetWorldLayout(quality: 'low' | 'medium' | 'high'): P
       scale,
       yaw,
       alignToSlope,
-      sectorId: nearestSector(nDir),
     });
     if (collisionMeters > 0) {
       obstacles.push({
@@ -615,184 +745,339 @@ export function generatePlanetWorldLayout(quality: 'low' | 'medium' | 'high'): P
     }
   };
 
-  const tangentScatter = (center: THREE.Vector3, minAng: number, maxAng: number): THREE.Vector3 => {
+  const tangentOffset = (center: THREE.Vector3, eastMeters: number, northMeters: number): THREE.Vector3 => {
     const ref = Math.abs(center.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
-    const t1 = new THREE.Vector3().crossVectors(ref, center).normalize();
-    const t2 = new THREE.Vector3().crossVectors(center, t1).normalize();
-    const ang = rand() * Math.PI * 2;
-    const rad = minAng + rand() * (maxAng - minAng);
+    const east = new THREE.Vector3().crossVectors(ref, center).normalize();
+    const north = new THREE.Vector3().crossVectors(center, east).normalize();
     return center
       .clone()
-      .addScaledVector(t1, Math.cos(ang) * rad)
-      .addScaledVector(t2, Math.sin(ang) * rad)
+      .addScaledVector(east, eastMeters / PLANET_SEA_RADIUS)
+      .addScaledVector(north, northMeters / PLANET_SEA_RADIUS)
       .normalize();
   };
 
-  // 1. Hand-placed signature continental landmarks
-  // Royal Citadel Outpost firmly sunk on flattened highland plateau
-  placeProp('royal_tower', tangentScatter(ROYAL_PLATEAU_DIR, 0.040, 0.046), 0.27, 0.3, -0.45, 2.2);
-  placeProp('royal_tower', tangentScatter(ROYAL_PLATEAU_DIR, 0.065, 0.072), 0.25, 2.2, -0.45, 2.1);
-  placeProp('royal_horse_statue', ROYAL_PLATEAU_DIR, 0.78, 0.4, -0.05, 1.2);
-  placeProp('royal_gothic_statue', tangentScatter(ROYAL_PLATEAU_DIR, 0.025, 0.032), 0.80, 1.4, -0.05, 0.95);
-  // Hero forest framing pines, firs & jacarandas flanking the Royal Heartland avenue
+  // 1. Expanded 1:1 Royal Citadel Planetary Compound (`scale ~ 1.0..1.18`, towers 13–15 m tall!)
+  const royalC = LANDMARKS_GEO.royalCitadel;
+  placeProp('royal_tower', tangentOffset(royalC, -26, -18), 1.05, 0.2, -0.65, 8.2);
+  placeProp('royal_tower', tangentOffset(royalC, 26, -18), 1.05, 1.8, -0.65, 8.2);
+  placeProp('royal_tower', tangentOffset(royalC, -30, 24), 1.15, 0.9, -0.75, 8.8);
+  placeProp('royal_tower', tangentOffset(royalC, 30, 24), 1.15, 2.5, -0.75, 8.8);
+  placeProp('royal_gate_wall', tangentOffset(royalC, 0, -24), 1.05, 0.0, -0.45, 0);
+  // Left & right gatehouse pillar collision leaving wide 7 m portal arch open to ride through
+  placeProp('royal_wall_thick', tangentOffset(royalC, -16, -24), 1.02, 0.0, -0.45, 6.2);
+  placeProp('royal_wall_thick', tangentOffset(royalC, 16, -24), 1.02, 0.0, -0.45, 6.2);
+  placeProp('royal_wall_thick', tangentOffset(royalC, 0, 28), 1.08, 0.0, -0.55, 7.2);
+  placeProp('royal_horse_statue', tangentOffset(royalC, 0, 0), 1.15, Math.PI, -0.1, 1.4);
+  placeProp('royal_gothic_statue', tangentOffset(royalC, -12, 8), 1.15, 0.8, -0.1, 1.2);
+  placeProp('royal_gothic_statue', tangentOffset(royalC, 12, 8), 1.15, -0.8, -0.1, 1.2);
+
+  // 2. Expanded 1:1 Ancient Forgotten Keep Northern Compound
+  const keepC = LANDMARKS_GEO.ancientKeep;
+  placeProp('ancient_fort_gate', tangentOffset(keepC, 0, -18), 1.05, 0.15, -0.45, 0);
+  placeProp('ancient_fort_wall', tangentOffset(keepC, -15, -12), 1.0, 0.7, -0.45, 6.2);
+  placeProp('ancient_fort_wall', tangentOffset(keepC, 15, -12), 1.0, -0.7, -0.45, 6.2);
+  placeProp('ancient_ruin_01', tangentOffset(keepC, -12, 14), 1.05, 1.1, -0.45, 3.8);
+  placeProp('ancient_ruin_02', tangentOffset(keepC, 14, 16), 1.05, 2.3, -0.45, 3.4);
+
+  // 3. Desert Sandstone Temple Ruin Gate (dry level terrace + left/right arch pillar collisions leaving open center!)
+  const desGate = LANDMARKS_GEO.desertRuinTerrace;
+  placeProp('desert_ruin_gate', desGate, 1.22, 1.18, -0.55, 0);
+  obstacles.push({ dir: tangentOffset(desGate, -3.4, 0), arcRadius: 1.85 / PLANET_SEA_RADIUS, jumpable: false, label: 'desert_ruin_pillar_L' });
+  obstacles.push({ dir: tangentOffset(desGate, 3.4, 0), arcRadius: 1.85 / PLANET_SEA_RADIUS, jumpable: false, label: 'desert_ruin_pillar_R' });
+  // Second distant sandstone temple gate on Mesa overlook
+  const desGate2 = tangentOffset(LANDMARKS_GEO.desertMesa, -25, 18);
+  placeProp('desert_ruin_gate', desGate2, 1.28, 2.4, -0.65, 0);
+  obstacles.push({ dir: tangentOffset(desGate2, -3.5, 0), arcRadius: 1.9 / PLANET_SEA_RADIUS, jumpable: false, label: 'desert_mesa_pillar_L' });
+  obstacles.push({ dir: tangentOffset(desGate2, 3.5, 0), arcRadius: 1.9 / PLANET_SEA_RADIUS, jumpable: false, label: 'desert_mesa_pillar_R' });
+
+  for (let i = 0; i < 8; i++) {
+    const ang = (i / 8) * Math.PI * 2;
+    const rad = 180 + rand() * 340;
+    placeProp('desert_cliff', tangentOffset(LANDMARKS_GEO.desertMesa, Math.cos(ang) * rad, Math.sin(ang) * rad), 2.4 + rand() * 1.1, rand() * Math.PI * 2, -2.5, 9.5);
+  }
+
+  // Oasis Palm Ring cleanly circling the turquoise Oasis basin
   for (let i = 0; i < 12; i++) {
-    placeProp(i % 2 === 0 ? 'forest_pine' : 'forest_fir', tangentScatter(FOREST_ANCHOR, 0.148, 0.24), 0.34 + rand() * 0.16, rand() * Math.PI * 2, -0.35, 0.95);
-  }
-  placeProp('forest_jacaranda', tangentScatter(FOREST_ANCHOR, 0.15, 0.20), 0.38, 1.1, -0.3, 1.0);
-  placeProp('forest_jacaranda', tangentScatter(ROYAL_PLATEAU_DIR, 0.07, 0.11), 0.35, 2.6, -0.3, 1.0);
-
-  // Ancient Forgotten Keep Ruins on northern Emerald ridge
-  placeProp('ancient_fort_gate', ANCIENT_KEEP_DIR, 0.50, 0.25, -0.35, 0);
-  placeProp('ancient_fort_wall', tangentScatter(ANCIENT_KEEP_DIR, 0.055, 0.062), 0.42, 1.5, -0.45, 2.4);
-  placeProp('ancient_ruin_01', tangentScatter(ANCIENT_KEEP_DIR, 0.04, 0.055), 0.60, 0.8, -0.35, 2.0);
-  placeProp('ancient_ruin_02', tangentScatter(ANCIENT_KEEP_DIR, 0.045, 0.06), 0.58, 2.5, -0.35, 1.6);
-
-  // Desert Ancient Sandstone Gate Ruins on level dune ridge overlooking the Palm Oasis
-  placeProp('desert_ruin_gate', normVec(0.932, -0.025, 0.361), 0.68, 1.15, -0.35, 0);
-  placeProp('desert_ruin_gate', tangentScatter(DESERT_MESA_DIR, 0.03, 0.05), 0.70, 2.1, -0.45, 0);
-  for (let i = 0; i < 5; i++) {
-    placeProp('oasis_palm', tangentScatter(OASIS_CENTER_DIR, 0.072, 0.105), 1.45 + rand() * 0.45, rand() * Math.PI * 2, -0.25, 0.85);
-    placeProp('oasis_fern', tangentScatter(OASIS_CENTER_DIR, 0.07, 0.11), 1.15 + rand() * 0.35, rand() * Math.PI * 2, -0.05, 0);
-  }
-  for (let i = 0; i < 5; i++) {
-    placeProp('desert_cliff', tangentScatter(DESERT_MESA_DIR, 0.06, 0.22), 0.38 + rand() * 0.14, rand() * Math.PI * 2, -0.75, 2.0);
+    const a = (i / 12) * Math.PI * 2;
+    const r = 68 + (i % 3) * 18;
+    placeProp('oasis_palm', tangentOffset(LANDMARKS_GEO.desertOasis, Math.cos(a) * r, Math.sin(a) * r), 2.1 + rand() * 0.65, rand() * Math.PI * 2, -0.35, 1.1);
+    placeProp('oasis_fern', tangentOffset(LANDMARKS_GEO.desertOasis, Math.cos(a + 0.25) * (r - 12), Math.sin(a + 0.25) * (r - 12)), 1.65, a, -0.1, 0);
   }
 
-  // Arctic Crown signature Glacier Spires & Snow Pines framing Frozen Lake
-  for (let i = 0; i < 7; i++) {
-    placeProp('frozen_glacier_spire', tangentScatter(FROZEN_LAKE_DIR, 0.07, 0.17), 0.72 + rand() * 0.32, rand() * Math.PI * 2, -0.45, 1.5);
+  // 4. Bipolar Glacier Spires & Highland Lake (North Arctic + South Antarctic Polar Crowns!)
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2;
+    const r = 85 + rand() * 160;
+    placeProp('frozen_glacier_spire', tangentOffset(LANDMARKS_GEO.frozenLake, Math.cos(a) * r, Math.sin(a) * r), 2.1 + rand() * 1.1, rand() * Math.PI * 2, -1.1, 4.2);
   }
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const r = 35 + rand() * 110;
+    placeProp('frozen_glacier_spire', tangentOffset(LANDMARKS_GEO.northPole, Math.cos(a) * r, Math.sin(a) * r), 2.4 + rand() * 1.2, rand() * Math.PI * 2, -1.1, 4.5);
+    placeProp('frozen_glacier_spire', tangentOffset(LANDMARKS_GEO.southPole, Math.cos(a) * r, Math.sin(a) * r), 2.4 + rand() * 1.2, rand() * Math.PI * 2, -1.1, 4.5);
+  }
+
+  // 5. Mountain Cavern Pass & Alpine Massif Monuments flanking the WNW alpine corridor
+  const passC = LANDMARKS_GEO.mountainPassSpawn;
+  for (const [ex, ny, sc, tp, dyOff] of [
+    [-125, -45, 1.35, 'mountain_massif', -8.5],
+    [-110, 125, 1.4, 'mountain_massif', -8.5],
+    [-85, 78, 1.9, 'mountain_cavern_cliff', -5.2],
+    [-92, -32, 1.85, 'mountain_cavern_cliff', -5.2],
+    [-46, 26, 9.0, 'mountain_root_arch', -0.4],
+    [-78, 48, 9.6, 'mountain_root_arch', -0.45],
+  ] as const) {
+    placeProp(tp, tangentOffset(passC, ex, ny), sc, rand() * Math.PI * 2, dyOff, tp === 'mountain_root_arch' ? 0 : 7.5);
+  }
+
+  // Approach glade pines & boulders framing Forest -> Citadel, WNW Mountain Pass, Desert Ruins, & NW Sapphire Cove
+  for (const [ex, ny, k, sc] of [
+    [24, -18, 'forest_pine', 1.15],
+    [32, 22, 'forest_fir', 1.05],
+    [48, -22, 'forest_jacaranda', 1.1],
+    [54, 24, 'forest_pine', 1.2],
+  ] as const) {
+    placeProp(k, tangentOffset(LANDMARKS_GEO.forestSpawn, ex, ny), sc, rand() * Math.PI * 2, -0.45, 1.2);
+  }
+  for (const [ex, ny, k, sc] of [
+    [-34, 4, 'mountain_crag', 2.4],
+    [-28, 42, 'mountain_crag', 2.6],
+    [-58, 12, 'forest_pine', 1.25],
+    [-44, 52, 'frozen_snow_pine', 1.3],
+    [-24, 18, 'mountain_boulder', 2.1],
+    [-42, 34, 'mountain_boulder', 1.85],
+  ] as const) {
+    placeProp(k, tangentOffset(passC, ex, ny), sc, rand() * Math.PI * 2, -0.5, 1.5);
+  }
+  for (const [ex, ny, k, sc] of [
+    [-46, 18, 'coastal_island_tree', 1.35],
+    [24, 34, 'coastal_cliff', 0.95],
+    [-58, 56, 'coastal_cliff_arch', 1.25],
+  ] as const) {
+    placeProp(k, tangentOffset(LANDMARKS_GEO.sapphireSpawn, ex, ny), sc, rand() * Math.PI * 2, k === 'coastal_island_tree' ? -0.35 : -1.2, 2.2);
+  }
+  for (const [ex, ny, k, sc] of [
+    [28, 22, 'desert_quiver_tree', 1.55],
+    [34, -14, 'desert_boulder', 1.9],
+    [52, 26, 'desert_dry_bush', 1.8],
+    [44, -24, 'desert_scrub_bush', 1.8],
+  ] as const) {
+    placeProp(k, tangentOffset(LANDMARKS_GEO.desertSpawn, ex, ny), sc, rand() * Math.PI * 2, -0.35, 1.2);
+  }
+  // Signature Arctic Snow Pines & Crystals framing North Frozen clearing
+  for (const [ex, ny, k, sc] of [
+    [-24, 34, 'frozen_snow_pine', 1.35],
+    [22, 42, 'frozen_snow_pine', 1.25],
+    [-38, 62, 'frozen_snow_pine', 1.35],
+    [34, 68, 'frozen_glacier_spire', 1.7],
+  ] as const) {
+    placeProp(k, tangentOffset(LANDMARKS_GEO.northFrozenSpawn, ex, ny), sc, rand() * Math.PI * 2, k === 'frozen_snow_pine' ? -0.45 : -0.9, 1.5);
+  }
+
+  // Sandstone Canyon cliffs along Desert Ruin sightline
   for (let i = 0; i < 6; i++) {
-    placeProp('frozen_snow_pine', tangentScatter(normVec(-0.06, 0.92, 0.387), 0.148, 0.23), 0.35 + rand() * 0.16, rand() * Math.PI * 2, -0.35, 0.95);
+    const radX = 95 + (i % 3) * 65;
+    const radY = (i % 2 === 0 ? 1 : -1) * (36 + i * 11);
+    placeProp('desert_cliff', tangentOffset(LANDMARKS_GEO.desertSpawn, radX, radY), 1.9 + rand() * 0.7, rand() * Math.PI * 2, -2.4, 7.5);
   }
 
-  // Highland Pass framing Cliffs, Arches & Alpine Pines
-  for (let i = 0; i < 4; i++) {
-    placeProp('mountain_cavern_cliff', tangentScatter(MOUNTAIN_PASS_DIR, 0.148, 0.22), 0.42 + rand() * 0.16, rand() * Math.PI * 2, -0.55, 1.4);
-    placeProp('mountain_root_arch', tangentScatter(MOUNTAIN_PASS_DIR, 0.148, 0.21), 0.72 + rand() * 0.24, rand() * Math.PI * 2, -0.22, 0);
-    placeProp('forest_pine', tangentScatter(MOUNTAIN_PASS_DIR, 0.155, 0.24), 0.32 + rand() * 0.14, rand() * Math.PI * 2, -0.32, 0.95);
-  }
+  // 6. Harbor Wooden Pier (clear of spawn by >100 m on gentle cove) & Moored Tall Ships WITH compound hull collision
+  const pierDir = LANDMARKS_GEO.harborPier;
+  placeProp('harbor_pier', pierDir, 1.95, 0.85, -0.35, 3.2);
+  const addShip = (shipCenter: THREE.Vector3, scale: number, yaw: number) => {
+    placeProp('harbor_ship', shipCenter, scale, yaw, 0.0, 4.4);
+    obstacles.push({
+      dir: tangentOffset(shipCenter, Math.sin(yaw) * 7.5 * (scale / 3.4), Math.cos(yaw) * 7.5 * (scale / 3.4)),
+      arcRadius: 4.0 / PLANET_SEA_RADIUS,
+      jumpable: false,
+      label: 'harbor_ship_bow',
+    });
+    obstacles.push({
+      dir: tangentOffset(shipCenter, -Math.sin(yaw) * 7.5 * (scale / 3.4), -Math.cos(yaw) * 7.5 * (scale / 3.4)),
+      arcRadius: 4.0 / PLANET_SEA_RADIUS,
+      jumpable: false,
+      label: 'harbor_ship_stern',
+    });
+  };
+  addShip(LANDMARKS_GEO.harborShip1, 3.4, 1.35);
+  addShip(LANDMARKS_GEO.harborShip2, 3.1, 2.25);
 
-  // Harbor Pier (shoreline) & Tall Ships moored cleanly in the open Sapphire Ocean bay
-  const pierDir = normVec(-0.961, -0.184, 0.197);
-  placeProp('harbor_pier', pierDir, 0.95, 1.92, -0.22, 1.2);
-  const shipDir = normVec(-0.946, -0.252, 0.201);
-  placements.harbor_ship.push({
-    dir: [shipDir.x, shipDir.y, shipDir.z],
-    heightOffset: 0.0,
-    scale: 0.96,
-    yaw: 1.48,
-    sectorId: nearestSector(shipDir),
-  });
-  const ship2Dir = normVec(-0.928, -0.312, 0.200);
-  placements.harbor_ship.push({
-    dir: [ship2Dir.x, ship2Dir.y, ship2Dir.z],
-    heightOffset: 0.0,
-    scale: 0.9,
-    yaw: 2.15,
-    sectorId: nearestSector(ship2Dir),
-  });
-  for (const palmDir of [
-    normVec(-0.915, -0.155, 0.372),
-    normVec(-0.935, -0.175, 0.308),
-    normVec(-0.905, -0.195, 0.378),
-  ]) {
-    placeProp('coastal_island_tree', palmDir, 0.68 + rand() * 0.22, rand() * Math.PI * 2, -0.25, 0.9);
-  }
-  for (let i = 0; i < 5; i++) {
-    placeProp('coastal_coral_cluster', tangentScatter(normVec(-0.96, -0.19, 0.20), 0.03, 0.09), 0.58 + rand() * 0.35, rand() * Math.PI * 2, -0.15, 0);
-  }
+  return { placements, obstacles };
+}
 
-  // 2. Global Fibonacci & biome-driven instanced scattering (LOD budget by quality)
-  const sampleCount = quality === 'low' ? 680 : quality === 'medium' ? 1150 : 1650;
-  for (let i = 0; i < sampleCount; i++) {
-    const y = 1 - ((i + 0.5) / sampleCount) * 2 + (rand() - 0.5) * 0.04;
-    const cy = Math.max(-0.998, Math.min(0.998, y));
-    const r = Math.sqrt(1 - cy * cy);
-    const th = golden * i + (rand() - 0.5) * 0.16;
-    const d = new THREE.Vector3(Math.cos(th) * r, cy, Math.sin(th) * r).normalize();
-    if (isNearSpawn(d)) continue;
+/** Find unique active spatial cells within `radiusMeters` around `centerDir` across all 6 faces (pole/edge seamless). */
+export function getActivePropCells(centerDir: THREE.Vector3, radiusMeters: number): StreamingCellDescriptor[] {
+  const chordLimit = radiusMeters / PLANET_SEA_RADIUS;
+  const cells: StreamingCellDescriptor[] = [];
+  const res = PROP_CELL_GRID_RES;
 
-    const surf = samplePlanetSurface(d.x, d.y, d.z);
+  for (let face = 0; face < 6; face++) {
+    const [primary, cu, cv] = sphereDirToCubeFaceUv(face, centerDir);
+    if (primary < -0.25) continue;
+
+    // Conservative grid window around projected UV
+    const uvHalfSpan = Math.min(1.8, (chordLimit * 1.45) / Math.max(0.25, Math.abs(primary)));
+    const ixMin = Math.max(0, Math.floor(((cu - uvHalfSpan + 1) * 0.5) * res));
+    const ixMax = Math.min(res - 1, Math.ceil(((cu + uvHalfSpan + 1) * 0.5) * res));
+    const iyMin = Math.max(0, Math.floor(((cv - uvHalfSpan + 1) * 0.5) * res));
+    const iyMax = Math.min(res - 1, Math.ceil(((cv + uvHalfSpan + 1) * 0.5) * res));
+
+    for (let iy = iyMin; iy <= iyMax; iy++) {
+      const v = ((iy + 0.5) / res) * 2 - 1;
+      for (let ix = ixMin; ix <= ixMax; ix++) {
+        const u = ((ix + 0.5) / res) * 2 - 1;
+        const [dx, dy, dz] = cubeFaceUvToSphereDir(face, u, v);
+        const cDir = new THREE.Vector3(dx, dy, dz);
+        if (cDir.distanceTo(centerDir) <= chordLimit + 180 / PLANET_SEA_RADIUS) {
+          cells.push({
+            id: `${face}_${ix}_${iy}`,
+            face,
+            ix,
+            iy,
+            centerDir: cDir,
+          });
+        }
+      }
+    }
+  }
+  return cells;
+}
+
+/** Deterministic seeded vegetation, boulders, snow pines, coral & cliff instances for one ~187m cell. */
+export function samplePropCellPlacements(
+  cell: StreamingCellDescriptor,
+  densityFactor = 1.0
+): { placements: Partial<Record<PlanetAssetKey, PlanetPropPlacement[]>>; obstacles: PlanetObstacle[] } {
+  let seed = (((cell.face + 1) * 73856093) ^ ((cell.ix + 11) * 19349663) ^ ((cell.iy + 29) * 83492791)) >>> 0;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  const placements: Partial<Record<PlanetAssetKey, PlanetPropPlacement[]>> = {};
+  const obstacles: PlanetObstacle[] = [];
+  const res = PROP_CELL_GRID_RES;
+
+  const pushItem = (
+    key: PlanetAssetKey,
+    d: THREE.Vector3,
+    scale: number,
+    yaw: number,
+    heightOffset: number,
+    collisionMeters = 0,
+    jumpable = false,
+    alignToSlope = false
+  ) => {
+    (placements[key] ??= []).push({
+      dir: [d.x, d.y, d.z],
+      scale,
+      yaw,
+      heightOffset,
+      alignToSlope,
+    });
+    if (collisionMeters > 0) {
+      obstacles.push({
+        dir: d,
+        arcRadius: collisionMeters / PLANET_SEA_RADIUS,
+        jumpable,
+        label: key,
+      });
+    }
+  };
+
+  // Clear tight starting stance & Citadel plaza circles (keep foreground vistas rich within 20–60 m!)
+  const keepClearDirs = [
+    { dir: LANDMARKS_GEO.forestSpawn, rad: 16 },
+    { dir: LANDMARKS_GEO.royalCitadel, rad: 34 },
+    { dir: LANDMARKS_GEO.desertSpawn, rad: 16 },
+    { dir: LANDMARKS_GEO.desertRuinTerrace, rad: 18 },
+    { dir: LANDMARKS_GEO.northFrozenSpawn, rad: 15 },
+    { dir: LANDMARKS_GEO.sapphireSpawn, rad: 16 },
+    { dir: LANDMARKS_GEO.harborPier, rad: 22 },
+    { dir: LANDMARKS_GEO.mountainPassSpawn, rad: 18 },
+  ];
+
+  const baseCount = Math.max(14, Math.round(58 * densityFactor));
+  for (let i = 0; i < baseCount; i++) {
+    const u = ((cell.ix + rand()) / res) * 2 - 1;
+    const v = ((cell.iy + rand()) / res) * 2 - 1;
+    const [dx, dy, dz] = cubeFaceUvToSphereDir(cell.face, u, v);
+    const d = new THREE.Vector3(dx, dy, dz);
+
+    if (keepClearDirs.some((kc) => kc.dir.distanceTo(d) < kc.rad / PLANET_SEA_RADIUS)) continue;
+
+    const surf = samplePlanetSurface(dx, dy, dz);
+    const norm = samplePlanetNormal(dx, dy, dz);
+    const slopeSin = 1.0 - Math.max(0, norm.dot(d));
     const yaw = rand() * Math.PI * 2;
     const roll = rand();
 
-    // Shallow Coral Reefs & Underwater Rocks
-    if (surf.height >= -1.85 && surf.height <= -0.15) {
-      if (surf.biomes.coralShoal > 0.25 && roll < 0.40) {
-        placeProp('coastal_coral_cluster', d, 0.55 + rand() * 0.42, yaw, -0.14, 0);
-      } else if (roll < 0.56) {
-        placeProp('coastal_reef_rock', d, 0.30 + rand() * 0.24, yaw, -0.18, 0);
-      }
-      continue;
-    }
-
-    // Coastal shorelines (just above water)
-    if (surf.height > -0.15 && surf.height < 1.15 && surf.biomes.frozen < 0.45) {
-      if (surf.biomes.desert > 0.35 && surf.oasisBowl > 0.32) {
-        if (roll < 0.44) placeProp('oasis_palm', d, 1.35 + rand() * 0.52, yaw, -0.2, 0.85);
-        else if (roll < 0.84) placeProp('oasis_fern', d, 1.0 + rand() * 0.42, yaw, -0.05, 0);
-      } else if (surf.biomes.forest > 0.25 || surf.biomes.beachSand > 0.4) {
-        if (roll < 0.32) placeProp('coastal_island_tree', d, 0.72 + rand() * 0.35, yaw, -0.2, 0.9);
-        else if (roll < 0.46) placeProp('coastal_cliff', d, 0.26 + rand() * 0.12, yaw, -0.55, 1.4);
-        else if (roll < 0.62) placeProp('coastal_reef_shelf', d, 0.24 + rand() * 0.14, yaw, -0.25, 1.1, true);
-        else if (roll < 0.80) placeProp('coastal_shell', d, 0.8 + rand() * 0.5, yaw, -0.04, 0);
-        else placeProp('oasis_fern', d, 1.0 + rand() * 0.42, yaw, -0.04, 0);
-      }
-      continue;
-    }
-
-    if (surf.height < 0.25) continue;
-
-    // Frozen Continent & Snowy Highland Peaks
-    if (surf.biomes.frozen > 0.52) {
-      if (surf.frozenLakeMask > 0.45) continue;
-      if (surf.height < 6.4 && roll < 0.48) {
-        placeProp('frozen_snow_pine', d, 0.34 + rand() * 0.22, yaw, -0.32, 0.95);
-      } else if (roll < 0.78) {
-        placeProp('frozen_glacier_spire', d, 0.62 + rand() * 0.36, yaw, -0.45, 1.4);
-      } else if (surf.height > 4.6) {
-        placeProp('mountain_crag', d, 0.68 + rand() * 0.35, yaw, -0.45, 1.2);
-      }
-      continue;
-    }
-
-    // Golden Desert Continent
-    if (surf.biomes.desert > 0.50) {
-      if (roll < 0.18) {
-        placeProp('desert_quiver_tree', d, 0.82 + rand() * 0.38, yaw, -0.22, 0.8);
-      } else if (roll < 0.46) {
-        placeProp('desert_scrub_bush', d, 0.68 + rand() * 0.38, yaw, -0.08, 0);
+    // Shallow Coral Reefs (`-8 m..-0.8 m`)
+    if (surf.height >= -8.0 && surf.height <= -0.8) {
+      if (surf.biomes.coralShoal > 0.25 && roll < 0.45) {
+        pushItem('coastal_coral_cluster', d, 1.3 + rand() * 0.9, yaw, -0.35, 0);
       } else if (roll < 0.72) {
-        placeProp('desert_dry_bush', d, 0.8 + rand() * 0.42, yaw, -0.06, 0);
-      } else if (roll < 0.88) {
-        placeProp('desert_boulder', d, 0.65 + rand() * 0.38, yaw, -0.28, 0.9, true);
-      } else if (surf.height > 4.2) {
-        placeProp('desert_cliff', d, 0.36 + rand() * 0.18, yaw, -0.68, 1.6);
+        pushItem('coastal_reef_rock', d, 0.55 + rand() * 0.35, yaw, -0.45, 0, false, true);
       }
       continue;
     }
 
-    // Highland Mountain Cordillera & Passes
-    if (surf.biomes.mountainRock > 0.58) {
-      if (roll < 0.18) placeProp('mountain_massif', d, 0.12 + rand() * 0.06, yaw, -0.85, 1.8);
-      else if (roll < 0.42) placeProp('mountain_cavern_cliff', d, 0.38 + rand() * 0.22, yaw, -0.55, 1.4);
-      else if (roll < 0.58) placeProp('mountain_root_arch', d, 0.65 + rand() * 0.28, yaw, -0.22, 0);
-      else if (roll < 0.82) placeProp('mountain_crag', d, 0.68 + rand() * 0.35, yaw, -0.45, 1.1);
-      else placeProp('mountain_boulder', d, 0.65 + rand() * 0.32, yaw, -0.28, 0.9, true);
+    // Coastal Shorelines (`-0.8 m..+10 m`)
+    if (surf.height > -0.8 && surf.height <= 10.0 && surf.biomes.frozen < 0.4) {
+      if (surf.biomes.desert > 0.35 && surf.oasisBowl > 0.25) {
+        if (roll < 0.48) pushItem('oasis_palm', d, 1.9 + rand() * 0.7, yaw, -0.3, 1.0);
+        else pushItem('oasis_fern', d, 1.5 + rand() * 0.6, yaw, -0.08, 0);
+      } else if (surf.biomes.beachSand > 0.35 || surf.biomes.forest > 0.2) {
+        if (roll < 0.32) pushItem('coastal_island_tree', d, 1.2 + rand() * 0.5, yaw, -0.35, 1.2);
+        else if (roll < 0.58) pushItem('coastal_shell', d, 1.1 + rand() * 0.7, yaw, -0.06, 0);
+        else if (roll < 0.85) pushItem('oasis_fern', d, 1.45 + rand() * 0.6, yaw, -0.06, 0);
+        else if (slopeSin < 0.18) pushItem('coastal_reef_shelf', d, 0.45 + rand() * 0.25, yaw, -0.55, 1.8, true, true);
+      }
       continue;
     }
 
-    // Emerald Forest & Archipelago Highlands (strictly excluded from Desert / Oasis margins)
-    if (surf.biomes.forest > 0.35 && surf.biomes.desert < 0.14) {
-      if (roll < 0.32) placeProp('forest_pine', d, 0.34 + rand() * 0.20, yaw, -0.32, 0.95);
-      else if (roll < 0.52) placeProp('forest_fir', d, 0.32 + rand() * 0.18, yaw, -0.32, 0.95);
-      else if (roll < 0.64) placeProp('forest_jacaranda', d, 0.36 + rand() * 0.18, yaw, -0.28, 1.0);
-      else if (roll < 0.82) placeProp('forest_shrub', d, 0.85 + rand() * 0.32, yaw, -0.06, 0);
-      else placeProp('forest_fern', d, 0.95 + rand() * 0.36, yaw, -0.04, 0);
+    if (surf.height <= 2.0) continue;
+
+    // Bipolar Arctic & Antarctic Snowfields & Glacier Valleys
+    if (surf.biomes.frozen > 0.48) {
+      if (surf.frozenLakeMask > 0.45) continue;
+      if (surf.height < 210 && roll < 0.48) {
+        pushItem('frozen_snow_pine', d, 0.95 + rand() * 0.45, yaw, -0.45, 1.25);
+      } else if (roll < 0.80) {
+        pushItem('frozen_glacier_spire', d, 1.4 + rand() * 0.85, yaw, -0.85, 2.2);
+      } else if (slopeSin < 0.22) {
+        pushItem('mountain_boulder', d, 1.25 + rand() * 0.65, yaw, -0.45, 1.4, true, true);
+      }
+      continue;
+    }
+
+    // Desert Dunes & Mesas
+    if (surf.biomes.desert > 0.45) {
+      if (roll < 0.22) pushItem('desert_quiver_tree', d, 1.2 + rand() * 0.5, yaw, -0.35, 1.0);
+      else if (roll < 0.50) pushItem('desert_scrub_bush', d, 1.2 + rand() * 0.6, yaw, -0.14, 0);
+      else if (roll < 0.76) pushItem('desert_dry_bush', d, 1.25 + rand() * 0.65, yaw, -0.12, 0);
+      else if (slopeSin < 0.24) pushItem('desert_boulder', d, 1.2 + rand() * 0.65, yaw, -0.45, 1.35, true, true);
+      continue;
+    }
+
+    // Alpine Cordillera & Mountain Passes
+    if (surf.biomes.mountainRock > 0.52) {
+      if (roll < 0.28) pushItem('mountain_crag', d, 1.65 + rand() * 0.85, yaw, -1.2, 3.2);
+      else if (roll < 0.44 && slopeSin < 0.20) pushItem('mountain_root_arch', d, 6.2 + rand() * 3.0, yaw, -0.45, 0, false, true);
+      else if (roll < 0.72) pushItem('forest_pine', d, 0.92 + rand() * 0.38, yaw, -0.45, 1.15);
+      else if (slopeSin < 0.24) pushItem('mountain_boulder', d, 1.45 + rand() * 0.7, yaw, -0.45, 1.4, true, true);
+      continue;
+    }
+
+    // Emerald Forest & Woodlands (excluded strictly from desert flats; keep lightweight pine/fir dominance)
+    if (surf.biomes.forest > 0.30 && surf.biomes.desert < 0.14) {
+      if (roll < 0.38) pushItem('forest_pine', d, 0.95 + rand() * 0.42, yaw, -0.45, 1.25);
+      else if (roll < 0.62) pushItem('forest_fir', d, 0.90 + rand() * 0.40, yaw, -0.45, 1.25);
+      else if (roll < 0.68) pushItem('forest_jacaranda', d, 0.95 + rand() * 0.38, yaw, -0.4, 1.35);
+      else if (roll < 0.85) pushItem('forest_shrub', d, 1.35 + rand() * 0.5, yaw, -0.1, 0);
+      else pushItem('forest_fern', d, 1.45 + rand() * 0.55, yaw, -0.06, 0);
     }
   }
 
-  return { placements, obstacles, sectorCenters };
+  return { placements, obstacles };
 }
-

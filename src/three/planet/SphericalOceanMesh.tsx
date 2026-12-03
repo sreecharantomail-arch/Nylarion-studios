@@ -1,118 +1,187 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { GraphicsQuality } from '../../types/studio';
-import { PLANET_SEA_RADIUS, samplePlanetSurface } from './planetMath';
+import { cubeFaceUvToSphereDir, PLANET_SEA_RADIUS, samplePlanetSurface } from './planetMath';
+import { evaluateQuadtreeLeaves, type QuadtreeNodeSpec } from './planetQuadtree';
 
 interface Props {
   quality: GraphicsQuality;
+  orbitGlobe: boolean;
+  renderOriginRef: React.MutableRefObject<THREE.Vector3>;
+  camWorld64Ref: React.MutableRefObject<THREE.Vector3>;
   paused?: boolean;
-  sunPosition: [number, number, number];
+  sunDirWorldRef: React.MutableRefObject<THREE.Vector3>;
 }
+
+const OCEAN_SEG = 14;
 
 const OCEAN_VERTEX_SHADER = `
   attribute float aWaterDepth;
+  attribute vec3 aSphereDir;
+  attribute vec3 aSeaPosLocal;
   uniform float uTime;
-  varying vec3 vWorldPosW;
+  varying vec3 vCamRelPosW;
   varying vec3 vDirW;
   varying float vDepthW;
   varying float vWaveH;
 
   void main() {
-    vec3 dir = normalize(position);
-    float deepMask = smoothstep(0.0, 1.35, max(0.0, aWaterDepth));
+    vec3 dir = normalize(aSphereDir);
+    float deepMask = smoothstep(0.0, 4.5, max(0.0, aWaterDepth));
 
-    // Seamless 3D spherical multi-wave swells along unit sphere direction
-    float w1 = sin(dot(dir, vec3(0.72, 0.28, 0.63)) * 28.0 + uTime * 1.45);
-    float w2 = cos(dot(dir, vec3(-0.54, 0.61, 0.58)) * 39.0 - uTime * 1.85);
-    float w3 = sin(dot(dir, vec3(0.18, -0.78, 0.60)) * 54.0 + uTime * 2.35);
-    float wave = (w1 * 0.065 + w2 * 0.042 + w3 * 0.025) * (0.25 + 0.75 * deepMask);
+    // Seamless 3D spherical swells calibrated to 10,000 m sphere (~22m - 48m wavelengths)
+    float w1 = sin(dot(dir, vec3(0.72, 0.28, 0.63)) * 1450.0 + uTime * 1.45);
+    float w2 = cos(dot(dir, vec3(-0.54, 0.61, 0.58)) * 2100.0 - uTime * 1.85);
+    float w3 = sin(dot(dir, vec3(0.18, -0.78, 0.60)) * 3200.0 + uTime * 2.25);
+    float wave = (w1 * 0.22 + w2 * 0.14 + w3 * 0.08) * (0.18 + 0.82 * deepMask);
 
-    vec3 displaced = dir * (${PLANET_SEA_RADIUS.toFixed(1)} + wave);
-    vWorldPosW = (modelMatrix * vec4(displaced, 1.0)).xyz;
+    vec3 displacedLocal = aSeaPosLocal + dir * wave;
+    vec4 viewRel = modelMatrix * vec4(displacedLocal, 1.0);
+    vCamRelPosW = viewRel.xyz;
     vDirW = dir;
     vDepthW = aWaterDepth;
     vWaveH = wave;
 
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
+    gl_Position = projectionMatrix * viewMatrix * viewRel;
   }
 `;
 
 const OCEAN_FRAGMENT_SHADER = `
   uniform float uTime;
   uniform vec3 uSunDir;
-  varying vec3 vWorldPosW;
+  varying vec3 vCamRelPosW;
   varying vec3 vDirW;
   varying float vDepthW;
   varying float vWaveH;
 
   void main() {
-    if (vDepthW < -0.04) discard;
+    if (vDepthW < -0.15) discard;
 
     vec3 radial = normalize(vDirW);
-    vec3 viewDir = normalize(cameraPosition - vWorldPosW);
+    vec3 viewDir = normalize(cameraPosition - vCamRelPosW);
 
-    // Procedural spherical tangent-plane ripple perturbation (pole/seam free)
-    float rA = sin(dot(radial, vec3(0.8, -0.35, 0.48)) * 135.0 + uTime * 2.1);
-    float rB = cos(dot(radial, vec3(-0.4, 0.72, 0.56)) * 165.0 - uTime * 2.6);
+    // High-frequency crisp sunlit wave ripples (unit-sphere seam/pole free)
+    float rA = sin(dot(radial, vec3(0.80, -0.35, 0.48)) * 16500.0 + uTime * 2.2);
+    float rB = cos(dot(radial, vec3(-0.40, 0.72, 0.56)) * 21500.0 - uTime * 2.7);
     vec3 surfN = normalize(radial + vec3(rA * 0.045, rB * 0.04, (rA - rB) * 0.035));
 
     float depth = max(0.0, vDepthW);
     vec3 abyssCol = vec3(0.022, 0.095, 0.24);
     vec3 midSeaCol = vec3(0.045, 0.24, 0.44);
-    vec3 coralShallowCol = vec3(0.09, 0.52, 0.64);
+    vec3 coralShallowCol = vec3(0.09, 0.54, 0.66);
 
-    float shallowT = (1.0 - smoothstep(0.08, 1.45, depth)) * 0.78;
-    float midT = 1.0 - smoothstep(0.9, 4.6, depth);
+    float shallowT = (1.0 - smoothstep(0.25, 6.5, depth)) * 0.82;
+    float midT = 1.0 - smoothstep(4.5, 42.0, depth);
     vec3 waterCol = mix(abyssCol, midSeaCol, midT);
     waterCol = mix(waterCol, coralShallowCol, shallowT);
 
-    // Fresnel sky & twilight atmospheric sheen
     float fresnel = pow(1.0 - max(0.0, dot(viewDir, surfN)), 3.2);
     vec3 skyReflect = vec3(0.28, 0.62, 0.92);
     waterCol = mix(waterCol, skyReflect, fresnel * 0.52);
 
-    // Crisp sun specular sparkle over curved ocean waves
     vec3 sunD = normalize(uSunDir);
     vec3 halfV = normalize(sunD + viewDir);
     float spec = pow(max(0.0, dot(surfN, halfV)), 96.0);
-    float crestGlint = smoothstep(0.045, 0.11, vWaveH) * 0.12;
+    float crestGlint = smoothstep(0.16, 0.36, vWaveH) * 0.14;
     waterCol += vec3(1.0, 0.95, 0.82) * (spec * 1.15 + crestGlint);
 
-    // Tight animated shoreline surf foam strictly at coast edge
-    float foamPulse = 0.5 + 0.5 * sin(depth * 28.0 - uTime * 2.9 + rA * 1.4);
-    float shoreFoam = (1.0 - smoothstep(0.01, 0.34, depth)) * (0.4 + 0.6 * foamPulse);
+    float foamPulse = 0.5 + 0.5 * sin(depth * 7.5 - uTime * 2.9 + rA * 1.4);
+    float shoreFoam = (1.0 - smoothstep(0.04, 1.15, depth)) * (0.4 + 0.6 * foamPulse);
     waterCol = mix(waterCol, vec3(0.90, 0.97, 1.0), clamp(shoreFoam * 0.82, 0.0, 0.88));
 
-    float alpha = clamp(0.62 + smoothstep(0.0, 1.8, depth) * 0.34 + shoreFoam * 0.2, 0.52, 0.95);
+    float alpha = clamp(0.62 + smoothstep(0.0, 7.5, depth) * 0.34 + shoreFoam * 0.2, 0.54, 0.96);
     gl_FragColor = vec4(waterCol, alpha);
   }
 `;
 
-export const SphericalOceanMesh: React.FC<Props> = ({ quality, paused = false, sunPosition }) => {
-  const timeUniform = useMemo(() => ({ value: 0 }), []);
-  const sunUniform = useMemo(() => ({ value: new THREE.Vector3(...sunPosition).normalize() }), []);
+interface BuiltOceanTile {
+  key: string;
+  geometry: THREE.BufferGeometry;
+  tileCenterSea: THREE.Vector3;
+}
 
-  useEffect(() => {
-    sunUniform.value.set(...sunPosition).normalize();
-  }, [sunPosition, sunUniform]);
+function buildQuadtreeOceanTileGeometry(node: QuadtreeNodeSpec): BuiltOceanTile | null {
+  const seg = OCEAN_SEG;
+  const count = (seg + 1) * (seg + 1);
+  const positions = new Float32Array(count * 3);
+  const seaPosLocal = new Float32Array(count * 3);
+  const sphereDirs = new Float32Array(count * 3);
+  const depthArr = new Float32Array(count);
 
-  const geometry = useMemo(() => {
-    const detail = quality === 'low' ? 14 : quality === 'medium' ? 22 : 30;
-    const geo = new THREE.IcosahedronGeometry(PLANET_SEA_RADIUS, detail);
-    const pos = geo.attributes.position;
-    const depthArr = new Float32Array(pos.count);
-    const dir = new THREE.Vector3();
+  const cx = node.tileCenterSea.x;
+  const cy = node.tileCenterSea.y;
+  const cz = node.tileCenterSea.z;
 
-    for (let i = 0; i < pos.count; i++) {
-      dir.set(pos.getX(i), pos.getY(i), pos.getZ(i)).normalize();
-      const surf = samplePlanetSurface(dir.x, dir.y, dir.z);
-      depthArr[i] = PLANET_SEA_RADIUS - surf.radius;
+  let maxDepth = -999;
+  let ptr = 0;
+  for (let iy = 0; iy <= seg; iy++) {
+    const v = node.v0 + (iy / seg) * (node.v1 - node.v0);
+    for (let ix = 0; ix <= seg; ix++) {
+      const u = node.u0 + (ix / seg) * (node.u1 - node.u0);
+      const [dx, dy, dz] = cubeFaceUvToSphereDir(node.face, u, v);
+      const surf = samplePlanetSurface(dx, dy, dz);
+      const d = PLANET_SEA_RADIUS - surf.radius;
+      if (d > maxDepth) maxDepth = d;
+
+      const sx = dx * PLANET_SEA_RADIUS - cx;
+      const sy = dy * PLANET_SEA_RADIUS - cy;
+      const sz = dz * PLANET_SEA_RADIUS - cz;
+
+      const p3 = ptr * 3;
+      positions[p3] = sx;
+      positions[p3 + 1] = sy;
+      positions[p3 + 2] = sz;
+      seaPosLocal[p3] = sx;
+      seaPosLocal[p3 + 1] = sy;
+      seaPosLocal[p3 + 2] = sz;
+      sphereDirs[p3] = dx;
+      sphereDirs[p3 + 1] = dy;
+      sphereDirs[p3 + 2] = dz;
+      depthArr[ptr] = d;
+      ptr++;
     }
+  }
 
-    geo.setAttribute('aWaterDepth', new THREE.BufferAttribute(depthArr, 1));
-    return geo;
-  }, [quality]);
+  // Strictly dry inland tiles (no vertex anywhere near sea/oasis depth) skip cleanly
+  if (maxDepth < -2.5) return null;
+
+  const indices: number[] = [];
+  for (let iy = 0; iy < seg; iy++) {
+    for (let ix = 0; ix < seg; ix++) {
+      const a = iy * (seg + 1) + ix;
+      const b = a + 1;
+      const c = (iy + 1) * (seg + 1) + ix;
+      const d = c + 1;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('aSeaPosLocal', new THREE.BufferAttribute(seaPosLocal, 3));
+  geo.setAttribute('aSphereDir', new THREE.BufferAttribute(sphereDirs, 3));
+  geo.setAttribute('aWaterDepth', new THREE.BufferAttribute(depthArr, 1));
+  geo.setIndex(indices);
+  geo.computeBoundingSphere();
+
+  return {
+    key: node.key,
+    geometry: geo,
+    tileCenterSea: node.tileCenterSea,
+  };
+}
+
+export const SphericalOceanMesh: React.FC<Props> = ({
+  quality,
+  orbitGlobe,
+  renderOriginRef,
+  camWorld64Ref,
+  paused = false,
+  sunDirWorldRef,
+}) => {
+  const timeUniform = useMemo(() => ({ value: 0 }), []);
+  const sunUniform = useMemo(() => ({ value: new THREE.Vector3(0.4, 0.7, 0.6).normalize() }), []);
 
   const material = useMemo(
     () =>
@@ -129,18 +198,130 @@ export const SphericalOceanMesh: React.FC<Props> = ({ quality, paused = false, s
     [timeUniform, sunUniform]
   );
 
-  useFrame((_, rawDelta) => {
-    if (paused) return;
-    timeUniform.value += Math.min(rawDelta, 0.05);
-  });
+  const cacheRef = useRef<Map<string, BuiltOceanTile | null>>(new Map());
+  const meshRefs = useRef<Map<string, THREE.Mesh>>(new Map());
+  const [activeTiles, setActiveTiles] = useState<BuiltOceanTile[]>([]);
+  const keySigRef = useRef('');
+  const evalTimerRef = useRef(0.2);
+  const lastEvalCamRef = useRef(new THREE.Vector3(0, 0, 0));
 
   useEffect(() => {
+    const cache = cacheRef.current;
     return () => {
-      geometry.dispose();
+      cache.forEach((v) => v?.geometry.dispose());
+      cache.clear();
       material.dispose();
     };
-  }, [geometry, material]);
+  }, [material]);
 
-  return <mesh name="SphericalPlanetaryOcean" geometry={geometry} material={material} renderOrder={2} />;
+  useFrame((_, rawDelta) => {
+    if (!paused) {
+      timeUniform.value += Math.min(rawDelta, 0.05);
+    }
+    sunUniform.value.copy(sunDirWorldRef.current).normalize();
+
+    const dt = Math.min(rawDelta, 0.08);
+    evalTimerRef.current += dt;
+    const cam64 = camWorld64Ref.current;
+    const origin = renderOriginRef.current;
+    const movedLarge = cam64.distanceToSquared(lastEvalCamRef.current) > 250 * 250;
+
+    if (evalTimerRef.current >= 0.1 || activeTiles.length === 0 || movedLarge) {
+      evalTimerRef.current = 0;
+      lastEvalCamRef.current.copy(cam64);
+      const maxLevel = quality === 'low' ? 6 : 8;
+      const minLevel = 1;
+      const maxLeaves = orbitGlobe ? 88 : quality === 'low' ? 52 : 76;
+      const nodes = evaluateQuadtreeLeaves({
+        camWorld64: cam64,
+        orbitGlobe,
+        minLevel,
+        maxLevel,
+        splitMultiplier: 2.45,
+        maxLeaves,
+      });
+
+      let buildsRemaining = activeTiles.length === 0 || movedLarge ? 64 : 20;
+      const nextTiles: BuiltOceanTile[] = [];
+      const neededKeys = new Set<string>();
+
+      for (const n of nodes) {
+        let built = cacheRef.current.get(n.key);
+        if (built === undefined && (buildsRemaining > 0 || n.level <= minLevel)) {
+          built = buildQuadtreeOceanTileGeometry(n);
+          cacheRef.current.set(n.key, built);
+          if (n.level > minLevel) buildsRemaining--;
+        }
+        if (built) {
+          if (!neededKeys.has(built.key)) {
+            nextTiles.push(built);
+            neededKeys.add(built.key);
+          }
+        } else if (built === undefined) {
+          let fl = n.level - 1;
+          let fx = n.ix >> 1;
+          let fy = n.iy >> 1;
+          while (fl >= minLevel) {
+            const ak = `${n.face}_${fl}_${fx}_${fy}`;
+            const cachedAncestor = cacheRef.current.get(ak);
+            if (cachedAncestor !== undefined) {
+              if (cachedAncestor && !neededKeys.has(cachedAncestor.key)) {
+                nextTiles.push(cachedAncestor);
+                neededKeys.add(cachedAncestor.key);
+              }
+              break;
+            }
+            fl--;
+            fx >>= 1;
+            fy >>= 1;
+          }
+        }
+      }
+
+      if (cacheRef.current.size > 150) {
+        for (const [k, v] of cacheRef.current.entries()) {
+          if (!neededKeys.has(k)) {
+            v?.geometry.dispose();
+            cacheRef.current.delete(k);
+            if (cacheRef.current.size <= 115) break;
+          }
+        }
+      }
+
+      const sig = Array.from(neededKeys).sort().join('|');
+      if (sig !== keySigRef.current) {
+        keySigRef.current = sig;
+        setActiveTiles(nextTiles);
+      }
+    }
+
+    for (const tile of activeTiles) {
+      const m = meshRefs.current.get(tile.key);
+      if (m) {
+        m.position.set(
+          tile.tileCenterSea.x - origin.x,
+          tile.tileCenterSea.y - origin.y,
+          tile.tileCenterSea.z - origin.z
+        );
+      }
+    }
+  });
+
+  return (
+    <group name="SphericalPlanetaryOceanQuadtree">
+      {activeTiles.map((tile) => (
+        <mesh
+          key={tile.key}
+          ref={(el) => {
+            if (el) meshRefs.current.set(tile.key, el);
+            else meshRefs.current.delete(tile.key);
+          }}
+          geometry={tile.geometry}
+          material={material}
+          renderOrder={2}
+          frustumCulled={false}
+        />
+      ))}
+    </group>
+  );
 };
-
