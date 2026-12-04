@@ -190,8 +190,8 @@ export function resolveCompoundMovement(params: {
       const w = spec.walls[i];
       if (w.gateId && gateStates[w.gateId]) continue;
       if (w.blockHorseOnly && !isHorse) continue;
-      // Vertical floor isolation: ground walls don't block upstairs; upper rails don't block ground!
-      if (curRelY + 1.5 < w.minY || curRelY > w.maxY + 0.35) continue;
+      // Strict floor isolation so ground walls (maxY~4.7) never block upper floors (floorY=4.85) or crypt!
+      if (curRelY + 1.45 < w.minY || curRelY + 0.05 > w.maxY) continue;
 
       const [cx, cz] = closestPointOnSegment2D(lx, lz, w.x0, w.z0, w.x1, w.z1);
       const dx = lx - cx;
@@ -245,12 +245,14 @@ export function resolveCompoundMovement(params: {
     const fl = spec.floors[i];
     if (lx < fl.minX || lx > fl.maxX || lz < fl.minZ || lz > fl.maxZ) continue;
     const diff = Math.abs(fl.floorY - curRelY);
-    if (diff < 1.95 && diff < matchedDiff) {
+    // Favor overlapping active stair ramps (+0.65 bias) so underlying flat floors never pin walkers off stair entries
+    const effectiveDiff = diff + 0.65;
+    if (diff < 1.95 && effectiveDiff < matchedDiff) {
       if (isHorse && !fl.horseAllowed) {
         horseBlockedByNarrow = true;
         continue;
       }
-      matchedDiff = diff;
+      matchedDiff = effectiveDiff;
       matchedFloorY = fl.floorY;
       roomId = fl.id;
       roomName = fl.name;

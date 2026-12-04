@@ -615,7 +615,7 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
       onEnvUiSync(env, coastal);
     }
 
-    // Read-only telemetry handle for automated performance & scale benchmarking
+    // Read-only telemetry handle for automated performance & scale benchmarking (zero per-frame allocations)
     const w = window as unknown as { __NYLARION_PLANET_DEBUG__?: Record<string, unknown> };
     const s = liveStateRef.current;
     const p = playerStateRef.current;
@@ -625,67 +625,80 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
     const lon = (Math.atan2(activeD.x, activeD.z) * 180) / Math.PI;
     const pLat = (Math.asin(Math.max(-1, Math.min(1, p.dir.y))) * 180) / Math.PI;
     const pLon = (Math.atan2(p.dir.x, p.dir.z) * 180) / Math.PI;
-    w.__NYLARION_PLANET_DEBUG__ = {
-      seaRadiusM: PLANET_SEA_RADIUS,
-      mounted: s.mounted,
-      latDeg: +lat.toFixed(4),
-      lonDeg: +lon.toFixed(4),
-      elevationM: +(activeWPos.length() - PLANET_SEA_RADIUS).toFixed(2),
-      distanceTraveledM: +s.distanceTraveledM.toFixed(2),
-      activeRegion: onFoot ? p.activeRegion : s.activeRegion,
-      activeGait: s.activeGait,
-      movementState: s.movementState,
-      surfaceKind: s.surfaceKind,
-      slopeDeg: s.slopeDeg,
-      stamina: s.stamina,
-      isBraking: s.isBraking,
-      isReversing: s.isReversing,
-      speedKmh: Math.round((onFoot ? p.speed : s.speed) * 3.6),
-      horsePosM: [+s.worldPos.x.toFixed(2), +s.worldPos.y.toFixed(2), +s.worldPos.z.toFixed(2)],
-      playerGait: p.gait,
-      playerSpeedKmh: Math.round(p.speed * 3.6),
-      playerAirOffset: +p.airOffset.toFixed(3),
-      playerSurfaceKind: p.surfaceKind,
-      playerSlopeDeg: p.slopeDeg,
-      playerLatDeg: +pLat.toFixed(4),
-      playerLonDeg: +pLon.toFixed(4),
-      playerPosM: [+p.worldPos.x.toFixed(2), +p.worldPos.y.toFixed(2), +p.worldPos.z.toFixed(2)],
-      horseToPlayerDistM: +s.worldPos.distanceTo(p.worldPos).toFixed(2),
-      horseHabit: s.horseHabit,
-      horseFollowActive: s.horseFollowActive,
-      bondAffinity: s.bondAffinity,
-      treatCount: s.treatCount,
-      groomCount: s.groomCount,
-      explorerReady,
-      cameraMode,
-      camDist: +camStateRef.current.distance.toFixed(2),
-      camFov: +((camera as THREE.PerspectiveCamera).fov || 48).toFixed(1),
-      solarHour: +env.solarHour.toFixed(2),
-      timeLabel: env.timeLabel,
-      localSunElev: +env.localSunElev.toFixed(3),
-      weather: env.weather,
-      weatherLabel: env.weatherLabel,
-      windSpeedMs: env.windSpeedMs,
-      wetness: +env.wetness.toFixed(2),
-      drawCalls: gl.info.render.calls,
-      triangles: gl.info.render.triangles,
-      geometries: gl.info.memory.geometries,
-      textures: gl.info.memory.textures,
-      programs: gl.info.programs?.length ?? null,
-      quality,
-      sceneChildren: scene.children.length,
-      wildlife: wildlifeSummaryRef.current,
-      roomId: (onFoot ? p : s).roomId,
-      roomName: (onFoot ? p : s).roomName,
-      isInterior: (onFoot ? p : s).isInterior,
-      ceilingRelY: (onFoot ? p : s).ceilingRelY,
-      nearbyInteractableId: (onFoot ? p : s).nearbyInteractable?.id ?? null,
-      gateStates: gateStatesRef ? { ...gateStatesRef.current } : {},
-      discoveredCount: discoveredCountRef?.current.found ?? 0,
-      discoveredIds: discoveredCountRef?.current.ids ?? [],
-      totalLandmarks: WORLD_DISCOVERY_LANDMARKS.length,
-      atlasOpen: discoveredCountRef?.current.atlasOpen ?? false,
-    };
+    let dbg = w.__NYLARION_PLANET_DEBUG__;
+    if (!dbg) {
+      dbg = {
+        seaRadiusM: PLANET_SEA_RADIUS,
+        horsePosM: [0, 0, 0],
+        playerPosM: [0, 0, 0],
+      };
+      w.__NYLARION_PLANET_DEBUG__ = dbg;
+    }
+    const hp = dbg.horsePosM as [number, number, number];
+    hp[0] = +s.worldPos.x.toFixed(2);
+    hp[1] = +s.worldPos.y.toFixed(2);
+    hp[2] = +s.worldPos.z.toFixed(2);
+    const pp = dbg.playerPosM as [number, number, number];
+    pp[0] = +p.worldPos.x.toFixed(2);
+    pp[1] = +p.worldPos.y.toFixed(2);
+    pp[2] = +p.worldPos.z.toFixed(2);
+    dbg.mounted = s.mounted;
+    dbg.latDeg = +lat.toFixed(4);
+    dbg.lonDeg = +lon.toFixed(4);
+    dbg.elevationM = +(activeWPos.length() - PLANET_SEA_RADIUS).toFixed(2);
+    dbg.distanceTraveledM = +s.distanceTraveledM.toFixed(2);
+    dbg.activeRegion = onFoot ? p.activeRegion : s.activeRegion;
+    dbg.activeGait = s.activeGait;
+    dbg.movementState = s.movementState;
+    dbg.surfaceKind = s.surfaceKind;
+    dbg.slopeDeg = s.slopeDeg;
+    dbg.stamina = s.stamina;
+    dbg.isBraking = s.isBraking;
+    dbg.isReversing = s.isReversing;
+    dbg.speedKmh = Math.round((onFoot ? p.speed : s.speed) * 3.6);
+    dbg.playerGait = p.gait;
+    dbg.playerSpeedKmh = Math.round(p.speed * 3.6);
+    dbg.playerAirOffset = +p.airOffset.toFixed(3);
+    dbg.playerSurfaceKind = p.surfaceKind;
+    dbg.playerSlopeDeg = p.slopeDeg;
+    dbg.playerLatDeg = +pLat.toFixed(4);
+    dbg.playerLonDeg = +pLon.toFixed(4);
+    dbg.horseToPlayerDistM = +s.worldPos.distanceTo(p.worldPos).toFixed(2);
+    dbg.horseHabit = s.horseHabit;
+    dbg.horseFollowActive = s.horseFollowActive;
+    dbg.bondAffinity = s.bondAffinity;
+    dbg.treatCount = s.treatCount;
+    dbg.groomCount = s.groomCount;
+    dbg.explorerReady = explorerReady;
+    dbg.cameraMode = cameraMode;
+    dbg.camDist = +camStateRef.current.distance.toFixed(2);
+    dbg.camFov = +((camera as THREE.PerspectiveCamera).fov || 48).toFixed(1);
+    dbg.solarHour = +env.solarHour.toFixed(2);
+    dbg.timeLabel = env.timeLabel;
+    dbg.localSunElev = +env.localSunElev.toFixed(3);
+    dbg.weather = env.weather;
+    dbg.weatherLabel = env.weatherLabel;
+    dbg.windSpeedMs = env.windSpeedMs;
+    dbg.wetness = +env.wetness.toFixed(2);
+    dbg.drawCalls = gl.info.render.calls;
+    dbg.triangles = gl.info.render.triangles;
+    dbg.geometries = gl.info.memory.geometries;
+    dbg.textures = gl.info.memory.textures;
+    dbg.programs = gl.info.programs?.length ?? null;
+    dbg.quality = quality;
+    dbg.sceneChildren = scene.children.length;
+    dbg.wildlife = wildlifeSummaryRef.current;
+    const activeActor = onFoot ? p : s;
+    dbg.roomId = activeActor.roomId;
+    dbg.roomName = activeActor.roomName;
+    dbg.isInterior = activeActor.isInterior;
+    dbg.ceilingRelY = activeActor.ceilingRelY;
+    dbg.nearbyInteractableId = activeActor.nearbyInteractable?.id ?? null;
+    dbg.gateStates = gateStatesRef ? gateStatesRef.current : {};
+    dbg.discoveredCount = discoveredCountRef?.current.found ?? 0;
+    dbg.discoveredIds = discoveredCountRef?.current.ids ?? [];
+    dbg.totalLandmarks = WORLD_DISCOVERY_LANDMARKS.length;
+    dbg.atlasOpen = discoveredCountRef?.current.atlasOpen ?? false;
   });
 
   if (orbitGlobe) {

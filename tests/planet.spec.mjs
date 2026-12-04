@@ -258,6 +258,23 @@ try {
     timeout: 12000,
   });
 
+  // Verify continuous Royal North Stair climb & East Gardens Overlook Balcony access
+  await page.evaluate(() => window.__NYLARION_PLANET_ACTIONS__.placeOnFootAtCompound('royal', 30.8, -5.6, 0.55, 0));
+  await page.keyboard.down('KeyW');
+  await page.waitForFunction(() => (window.__NYLARION_PLANET_DEBUG__?.elevationM || 0) >= 47.0, null, {
+    polling: 120,
+    timeout: 45000,
+  });
+  await page.keyboard.up('KeyW');
+
+  await page.evaluate(() => window.__NYLARION_PLANET_ACTIONS__.placeOnFootAtCompound('royal', 38.2, 0.0, 4.85, 0));
+  await page.keyboard.down('KeyW');
+  await page.waitForFunction(() => window.__NYLARION_PLANET_DEBUG__?.roomId === 'royal_east_balcony', null, {
+    polling: 120,
+    timeout: 25000,
+  });
+  await page.keyboard.up('KeyW');
+
   await page.evaluate(() => window.__NYLARION_PLANET_ACTIONS__.placeOnFootAtCompound('keep', 24.0, -2.0, -5.2, 180));
   await page.waitForFunction(
     () =>
@@ -266,6 +283,15 @@ try {
     null,
     { polling: 100, timeout: 15000 }
   );
+
+  // Verify climbing out of Forgotten Keep Subterranean Escape Tunnel onto East Ravine Overlook (~68m)
+  await page.evaluate(() => window.__NYLARION_PLANET_ACTIONS__.placeOnFootAtCompound('keep', 45.8, 18.2, -2.85, 0));
+  await page.keyboard.down('KeyW');
+  await page.waitForFunction(() => window.__NYLARION_PLANET_DEBUG__?.roomId === 'keep_ravine_overlook', null, {
+    polling: 120,
+    timeout: 55000,
+  });
+  await page.keyboard.up('KeyW');
 
   await page.evaluate(() => window.__NYLARION_PLANET_ACTIONS__.placeOnFootAtGeo(11.45, -2.55));
   await page.waitForFunction(

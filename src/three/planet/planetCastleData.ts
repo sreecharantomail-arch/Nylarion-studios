@@ -266,12 +266,40 @@ export const ROYAL_CITADEL_SPEC: CompoundLayoutSpec = (() => {
       floorLevel: 0,
     },
     // Upper Floor Wing (y = 4.85 m, reached via twin Marble Staircases)
-    // 6. Upper East Mezzanine & Throne Hall Balcony Overlook
+    // 6. Upper East Mezzanine & Atrium Landing around Twin Staircases
     {
       id: 'royal_mezzanine',
       name: 'Royal Mezzanine & Gallery Overlook',
       site: 'royal',
       minX: 25.0,
+      maxX: 32.0,
+      minZ: -7.5,
+      maxZ: 7.5,
+      floorY: 4.85,
+      ceilingY: 10.6,
+      isInterior: true,
+      horseAllowed: false,
+      floorLevel: 1,
+    },
+    {
+      id: 'royal_mezzanine_bridge',
+      name: 'East Atrium Balcony Bridge',
+      site: 'royal',
+      minX: 31.8,
+      maxX: 39.5,
+      minZ: -4.0,
+      maxZ: 4.0,
+      floorY: 4.85,
+      ceilingY: 10.6,
+      isInterior: true,
+      horseAllowed: false,
+      floorLevel: 1,
+    },
+    {
+      id: 'royal_mezzanine_east_landing',
+      name: 'East Grand Stair Landing',
+      site: 'royal',
+      minX: 38.0,
       maxX: 39.5,
       minZ: -7.5,
       maxZ: 7.5,
@@ -826,6 +854,21 @@ export const FORGOTTEN_KEEP_SPEC: CompoundLayoutSpec = (() => {
       isInterior: true,
       horseAllowed: false,
       floorLevel: -1,
+    },
+    // Ravine Overlook Stone Terrace bridges Escape Exit (X=51) cleanly onto natural 68m ground (X=72)
+    {
+      id: 'keep_ravine_overlook',
+      name: 'Forgotten Keep East Ravine Overlook',
+      site: 'keep',
+      minX: 50.8,
+      maxX: 72.0,
+      minZ: 14.0,
+      maxZ: 22.5,
+      floorY: 0.0,
+      ceilingY: null,
+      isInterior: false,
+      horseAllowed: true,
+      floorLevel: 0,
     },
   ];
 

@@ -501,11 +501,11 @@ export const ForgottenKeepComplex: React.FC<ForgottenKeepComplexProps> = ({
       const ey = -5.2 + (st + 0.5) * (5.2 / 14);
       addBox(moss, 0.72, 0.55, 4.4, ex, ey - 0.22, 18.2);
     }
-    // Overgrown Ravine Exit Archway framing Escape Tunnel (`LX=51, LZ=18.2`)
-    const exY = gY(51, 18.2);
-    addBox(moss, 2.2, 4.4, 1.4, 51, exY + 1.8, 15.6);
-    addBox(moss, 2.2, 4.4, 1.4, 51, exY + 1.8, 20.8);
-    addBox(redBrick, 2.4, 1.4, 6.6, 51, exY + 4.3, 18.2);
+    // Overgrown Ravine Exit Archway + Solid Stone Terrace bridging Escape Tunnel out to 68m woodland earth!
+    addBox(moss, 22.0, 2.2, 9.0, 61.5, -1.1, 18.2);
+    addBox(moss, 2.2, 4.4, 1.4, 51, 1.8, 15.6);
+    addBox(moss, 2.2, 4.4, 1.4, 51, 1.8, 20.8);
+    addBox(redBrick, 2.4, 1.4, 6.6, 51, 4.3, 18.2);
 
     const pairs: Array<{ mat: THREE.Material; specs: StaticPieceSpec[] }> = [
       { mat: pbr.ancientBrickMoss, specs: moss },

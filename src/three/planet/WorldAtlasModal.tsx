@@ -168,7 +168,7 @@ export const WorldAtlasModal: React.FC<Props> = ({
                   <button
                     key={lm.id}
                     type="button"
-                    aria-label={lm.title}
+                    aria-label={isFound ? lm.title : `Unexplored ${lm.category}`}
                     title={isFound ? lm.title : `Unexplored ${lm.category}`}
                     onClick={() => setSelectedId(lm.id)}
                     style={{
