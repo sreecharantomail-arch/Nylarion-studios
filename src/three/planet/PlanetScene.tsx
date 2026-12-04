@@ -43,6 +43,7 @@ import {
   createInitialGateStates,
   type GateOpenStateMap,
 } from './planetCastlePhysics';
+import { useCastlePbrMaterials } from '../castles/CastlePbrMaterials';
 import { RoyalCitadelComplex } from './RoyalCitadelComplex';
 import { ForgottenKeepComplex } from './ForgottenKeepComplex';
 import { api } from '../../services/api';
@@ -701,6 +702,46 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
   }
   return null;
 };
+
+function PlanetCastlesBundle({
+  quality,
+  startLoading,
+  orbitGlobe,
+  renderOriginRef,
+  camWorld64Ref,
+  gateStatesRef,
+}: {
+  quality: GraphicsQuality;
+  startLoading: boolean;
+  orbitGlobe: boolean;
+  renderOriginRef: React.MutableRefObject<THREE.Vector3>;
+  camWorld64Ref: React.MutableRefObject<THREE.Vector3>;
+  gateStatesRef: React.MutableRefObject<GateOpenStateMap>;
+}) {
+  const sharedCastleMats = useCastlePbrMaterials();
+  return (
+    <>
+      <RoyalCitadelComplex
+        quality={quality}
+        startLoading={startLoading}
+        orbitGlobe={orbitGlobe}
+        castleMats={sharedCastleMats}
+        renderOriginRef={renderOriginRef}
+        camWorld64Ref={camWorld64Ref}
+        gateStatesRef={gateStatesRef}
+      />
+      <ForgottenKeepComplex
+        quality={quality}
+        startLoading={startLoading}
+        orbitGlobe={orbitGlobe}
+        castleMats={sharedCastleMats}
+        renderOriginRef={renderOriginRef}
+        camWorld64Ref={camWorld64Ref}
+        gateStatesRef={gateStatesRef}
+      />
+    </>
+  );
+}
 
 export const PlanetScene: React.FC = () => {
   const { quality, reducedMotion, guideOpen } = useStudio();
@@ -1431,16 +1472,7 @@ export const PlanetScene: React.FC = () => {
             onAssetReady={setAssetReport}
           />
 
-          <RoyalCitadelComplex
-            quality={quality}
-            startLoading={assetReport.source !== 'loading'}
-            orbitGlobe={orbitGlobe}
-            renderOriginRef={renderOriginRef}
-            camWorld64Ref={camWorld64Ref}
-            gateStatesRef={gateStatesRef}
-          />
-
-          <ForgottenKeepComplex
+          <PlanetCastlesBundle
             quality={quality}
             startLoading={assetReport.source !== 'loading'}
             orbitGlobe={orbitGlobe}
@@ -1869,7 +1901,7 @@ export const PlanetScene: React.FC = () => {
         <div
           role="status"
           data-testid="discovery-toast"
-          className="pointer-events-none fixed top-28 sm:top-24 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-2xl ny-panel border border-gold/70 bg-midnight/92 backdrop-blur-md shadow-2xl text-center max-w-md"
+          className="pointer-events-none fixed top-36 sm:top-40 right-4 sm:right-6 z-40 px-4 py-2.5 rounded-2xl ny-panel border border-gold/70 bg-midnight/92 backdrop-blur-md shadow-2xl text-right max-w-xs"
         >
           <span className="block font-sub text-[10px] font-bold tracking-[0.25em] uppercase text-gold">
             {discoveryBanner.isSecret ? 'Hidden Secret Uncovered' : 'Landmark Charted'}

@@ -3,7 +3,11 @@ import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { GraphicsQuality } from '../../types/studio';
-import { useCastlePbrMaterials, mergeStaticPieces, type StaticPieceSpec } from '../castles/CastlePbrMaterials';
+import {
+  mergeStaticPieces,
+  type CastlePbrMaterialSet,
+  type StaticPieceSpec,
+} from '../castles/CastlePbrMaterials';
 import { OPEN_WORLD_ASSET_PATHS } from '../castles/castleLayout';
 import { LANDMARKS_GEO } from './planetMath';
 import {
@@ -16,6 +20,7 @@ export interface ForgottenKeepComplexProps {
   quality: GraphicsQuality;
   startLoading: boolean;
   orbitGlobe: boolean;
+  castleMats: CastlePbrMaterialSet;
   renderOriginRef: React.MutableRefObject<THREE.Vector3>;
   camWorld64Ref: React.MutableRefObject<THREE.Vector3>;
   gateStatesRef: React.MutableRefObject<GateOpenStateMap>;
@@ -189,12 +194,14 @@ export const ForgottenKeepComplex: React.FC<ForgottenKeepComplexProps> = ({
   quality,
   startLoading,
   orbitGlobe,
+  castleMats,
   renderOriginRef,
   camWorld64Ref,
   gateStatesRef,
 }) => {
-  const pbr = useCastlePbrMaterials();
+  const pbr = castleMats;
   const rootRef = useRef<THREE.Group>(null);
+  const [glbArmed, setGlbArmed] = useState(false);
   const portcullisRef = useRef<THREE.Group>(null);
   const secretDoorRef = useRef<THREE.Group>(null);
   const relicCrystalRef = useRef<THREE.Mesh>(null);
@@ -532,6 +539,9 @@ export const ForgottenKeepComplex: React.FC<ForgottenKeepComplexProps> = ({
     const camDist = camWorld64Ref.current.distanceTo(basis.originWorld64);
     const show = !orbitGlobe && camDist <= KEEP_VISIBILITY_RADIUS_M;
     root.visible = show;
+    if (show && !glbArmed && camDist <= 380) {
+      setGlbArmed(true);
+    }
     if (!show) return;
 
     const ro = renderOriginRef.current;
@@ -612,7 +622,7 @@ export const ForgottenKeepComplex: React.FC<ForgottenKeepComplexProps> = ({
         <octahedronGeometry args={[0.52, 0]} />
       </mesh>
 
-      <ForgottenKeepGlbProps quality={quality} startLoading={startLoading} basis={basis} />
+      <ForgottenKeepGlbProps quality={quality} startLoading={startLoading && glbArmed} basis={basis} />
     </group>
   );
 };

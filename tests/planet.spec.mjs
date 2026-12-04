@@ -239,6 +239,49 @@ try {
   assert.ok(remountDelta < 0.5, `Remount shifted horse unexpectedly: ${remountDelta}m`);
   await page.getByRole('button', { name: /Exit Explore/i }).click();
 
+  // Stage 4, 5 & 6 Regression Checks: Royal Citadel, Forgotten Keep Crypt, Discovery & World Atlas
+  await page.evaluate(() => window.__NYLARION_PLANET_ACTIONS__.placeOnFootAtCompound('royal', -25.0, 0.0, 0.0, 0));
+  await page.waitForFunction(
+    () => window.__NYLARION_PLANET_DEBUG__?.nearbyInteractableId === 'gate_royal_outer',
+    null,
+    { polling: 100, timeout: 15000 }
+  );
+  await page.keyboard.press('KeyR');
+  await page.waitForFunction(() => Boolean(window.__NYLARION_PLANET_DEBUG__?.gateStates?.gate_royal_outer), null, {
+    polling: 100,
+    timeout: 12000,
+  });
+
+  await page.evaluate(() => window.__NYLARION_PLANET_ACTIONS__.placeOnFootAtCompound('royal', 22.0, -14.0, 4.85, 180));
+  await page.waitForFunction(() => window.__NYLARION_PLANET_DEBUG__?.roomId === 'royal_library', null, {
+    polling: 100,
+    timeout: 12000,
+  });
+
+  await page.evaluate(() => window.__NYLARION_PLANET_ACTIONS__.placeOnFootAtCompound('keep', 24.0, -2.0, -5.2, 180));
+  await page.waitForFunction(
+    () =>
+      window.__NYLARION_PLANET_DEBUG__?.roomId === 'keep_crypt' &&
+      (window.__NYLARION_PLANET_DEBUG__?.elevationM || 99) < 64.5,
+    null,
+    { polling: 100, timeout: 15000 }
+  );
+
+  await page.evaluate(() => window.__NYLARION_PLANET_ACTIONS__.placeOnFootAtGeo(11.45, -2.55));
+  await page.waitForFunction(
+    () => window.__NYLARION_PLANET_DEBUG__?.discoveredIds?.includes('emerald_mossglen_shrine'),
+    null,
+    { polling: 100, timeout: 15000 }
+  );
+
+  await page.keyboard.press('KeyJ');
+  await page.waitForSelector('[data-testid="world-atlas-modal"]', { timeout: 8000 });
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('[data-testid="world-atlas-modal"]'), null, {
+    timeout: 6000,
+  });
+  await page.getByRole('button', { name: /Exit Explore/i }).click();
+
   // Verify back navigation to completed Forest & Citadels realm preserves existing horse
   await page.getByRole('link', { name: 'Forest & Citadels', exact: true }).click();
   await page.waitForURL('**/universe');

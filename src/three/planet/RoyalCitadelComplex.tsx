@@ -2,7 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { useCastlePbrMaterials, mergeStaticPieces, type StaticPieceSpec } from '../castles/CastlePbrMaterials';
+import {
+  mergeStaticPieces,
+  type CastlePbrMaterialSet,
+  type StaticPieceSpec,
+} from '../castles/CastlePbrMaterials';
 import { OPEN_WORLD_ASSET_PATHS } from '../castles/castleLayout';
 import type { GraphicsQuality } from '../../types/studio';
 import { LANDMARKS_GEO } from './planetMath';
@@ -16,6 +20,7 @@ export interface RoyalCitadelComplexProps {
   quality: GraphicsQuality;
   startLoading: boolean;
   orbitGlobe: boolean;
+  castleMats: CastlePbrMaterialSet;
   renderOriginRef: React.MutableRefObject<THREE.Vector3>;
   camWorld64Ref: React.MutableRefObject<THREE.Vector3>;
   gateStatesRef: React.MutableRefObject<GateOpenStateMap>;
@@ -275,12 +280,14 @@ export const RoyalCitadelComplex: React.FC<RoyalCitadelComplexProps> = ({
   quality,
   startLoading,
   orbitGlobe,
+  castleMats,
   renderOriginRef,
   camWorld64Ref,
   gateStatesRef,
 }) => {
-  const pbr = useCastlePbrMaterials();
+  const pbr = castleMats;
   const rootRef = useRef<THREE.Group>(null);
+  const [glbArmed, setGlbArmed] = useState(false);
   const outerGateLeftRef = useRef<THREE.Group>(null);
   const outerGateRightRef = useRef<THREE.Group>(null);
   const palaceDoorLeftRef = useRef<THREE.Group>(null);
@@ -426,16 +433,16 @@ export const RoyalCitadelComplex: React.FC<RoyalCitadelComplexProps> = ({
         addBox(sapphire, 0.08, 1.9, 0.9, segX, roadY + 3.0, 3.15);
       }
     }
-    // Southwest Village Spur Road & Northwest Farmstead Road
+    // Southwest Village Spur Road & Northwest Farmstead Road (smooth continuous flush gravel/ashlar bands)
     for (let i = 0; i < 6; i++) {
-      const vx = -28 - i * 5.2;
-      const vz = 9 + i * 3.8;
+      const vx = -26.5 - i * 4.8;
+      const vz = 8.2 + i * 3.5;
       const vy = gY(vx, vz);
-      addBox(ashlar, 5.6, 0.55, 4.4, vx, vy - 0.2, vz, -0.58);
-      const fx = -32 - i * 5.5;
-      const fz = -12 - i * 2.8;
+      addBox(ashlar, 6.2, 0.24, 3.8, vx, vy - 0.05, vz, -0.631);
+      const fx = -29.5 - i * 5.2;
+      const fz = -10.5 - i * 2.55;
       const fy = gY(fx, fz);
-      addBox(ashlar, 5.8, 0.55, 4.2, fx, fy - 0.2, fz, 0.45);
+      addBox(ashlar, 6.4, 0.24, 3.8, fx, fy - 0.05, fz, 0.456);
     }
 
     // =========================================================================
@@ -911,6 +918,9 @@ export const RoyalCitadelComplex: React.FC<RoyalCitadelComplexProps> = ({
     const camDist = camWorld64Ref.current.distanceTo(basis.originWorld64);
     const show = !orbitGlobe && camDist <= CITADEL_VISIBILITY_RADIUS_M;
     root.visible = show;
+    if (show && !glbArmed && camDist <= 380) {
+      setGlbArmed(true);
+    }
     if (!show) return;
 
     const ro = renderOriginRef.current;
@@ -1018,7 +1028,7 @@ export const RoyalCitadelComplex: React.FC<RoyalCitadelComplexProps> = ({
       </group>
 
       {/* Reused CC0 Royal Statues, Chandeliers, Council Tables & Garden Flowers */}
-      <RoyalCitadelGlbProps quality={quality} startLoading={startLoading} basis={basis} />
+      <RoyalCitadelGlbProps quality={quality} startLoading={startLoading && glbArmed} basis={basis} />
     </group>
   );
 };
