@@ -491,8 +491,8 @@ export function samplePlanetSurface(dx: number, dy: number, dz: number): PlanetS
   if (forestPlate > 0.05) {
     const forestMask = smoothstep(0.15, 0.75, forestPlate);
     height += forestMask * (18.0 + regionNoise * 18.0 + duneNoise * 4.5 + microNoise * 0.55);
-    const citadelPad = smoothstep(0.99945, 0.99990, dotV(dx, dy, dz, LANDMARKS_GEO.royalCitadel));
-    height = lerp(height, 44.0, citadelPad * 0.95);
+    const citadelPad = smoothstep(0.99925, 0.99982, dotV(dx, dy, dz, LANDMARKS_GEO.royalCitadel));
+    height = lerp(height, 44.0, citadelPad * 0.96);
     const ancientPad = smoothstep(0.99935, 0.99988, dotV(dx, dy, dz, LANDMARKS_GEO.ancientKeep));
     height = lerp(height, 68.0, ancientPad * 0.92);
   }
@@ -756,20 +756,11 @@ export function generatePlanetMacroLayout(): PlanetMacroLayout {
       .normalize();
   };
 
-  // 1. Expanded 1:1 Royal Citadel Planetary Compound (`scale ~ 1.0..1.18`, towers 13–15 m tall!)
+  // 1. Stage 4 Royal Citadel complex renders full palace/stables/gardens/village at LANDMARKS_GEO.royalCitadel;
+  // place outer roadside sentinel statues welcoming riders along the Royal Highway beyond r=98 m.
   const royalC = LANDMARKS_GEO.royalCitadel;
-  placeProp('royal_tower', tangentOffset(royalC, -26, -18), 1.05, 0.2, -0.65, 8.2);
-  placeProp('royal_tower', tangentOffset(royalC, 26, -18), 1.05, 1.8, -0.65, 8.2);
-  placeProp('royal_tower', tangentOffset(royalC, -30, 24), 1.15, 0.9, -0.75, 8.8);
-  placeProp('royal_tower', tangentOffset(royalC, 30, 24), 1.15, 2.5, -0.75, 8.8);
-  placeProp('royal_gate_wall', tangentOffset(royalC, 0, -24), 1.05, 0.0, -0.45, 0);
-  // Left & right gatehouse pillar collision leaving wide 7 m portal arch open to ride through
-  placeProp('royal_wall_thick', tangentOffset(royalC, -16, -24), 1.02, 0.0, -0.45, 6.2);
-  placeProp('royal_wall_thick', tangentOffset(royalC, 16, -24), 1.02, 0.0, -0.45, 6.2);
-  placeProp('royal_wall_thick', tangentOffset(royalC, 0, 28), 1.08, 0.0, -0.55, 7.2);
-  placeProp('royal_horse_statue', tangentOffset(royalC, 0, 0), 1.15, Math.PI, -0.1, 1.4);
-  placeProp('royal_gothic_statue', tangentOffset(royalC, -12, 8), 1.15, 0.8, -0.1, 1.2);
-  placeProp('royal_gothic_statue', tangentOffset(royalC, 12, 8), 1.15, -0.8, -0.1, 1.2);
+  placeProp('royal_horse_statue', tangentOffset(royalC, -102, -8), 1.15, 0.25, -0.1, 1.5);
+  placeProp('royal_gothic_statue', tangentOffset(royalC, -102, 8), 1.15, -0.25, -0.1, 1.4);
 
   // 2. Expanded 1:1 Ancient Forgotten Keep Northern Compound
   const keepC = LANDMARKS_GEO.ancientKeep;
@@ -988,7 +979,7 @@ export function samplePropCellPlacements(
   // Clear tight starting stance & Citadel plaza circles (keep foreground vistas rich within 20–60 m!)
   const keepClearDirs = [
     { dir: LANDMARKS_GEO.forestSpawn, rad: 16 },
-    { dir: LANDMARKS_GEO.royalCitadel, rad: 34 },
+    { dir: LANDMARKS_GEO.royalCitadel, rad: 92 },
     { dir: LANDMARKS_GEO.desertSpawn, rad: 16 },
     { dir: LANDMARKS_GEO.desertRuinTerrace, rad: 18 },
     { dir: LANDMARKS_GEO.northFrozenSpawn, rad: 15 },

@@ -22,6 +22,12 @@ import {
   samplePlanetNormal,
   samplePlanetSurface,
 } from './planetMath';
+import type { CastleInteractable, CompoundLayoutSpec } from './planetCastleData';
+import {
+  type CompoundBasis,
+  type GateOpenStateMap,
+  resolveCompoundMovement,
+} from './planetCastlePhysics';
 import type { SphericalPlayerLiveState } from './SphericalPlayerRig';
 
 export type HorseMovementState =
@@ -72,6 +78,12 @@ export interface SphericalHorseLiveState {
   groomCount: number;
   activeRegion: PlanetRegionId;
   jumpableNearby: boolean;
+  roomId: string | null;
+  roomName: string | null;
+  isInterior: boolean;
+  ceilingRelY: number | null;
+  compoundBaseRadius: number | null;
+  nearbyInteractable: CastleInteractable | null;
 }
 
 export const HORSE_SPEED_TIERS = {
@@ -117,6 +129,8 @@ interface Props {
   orbitGlobe: boolean;
   manualGait: HorseGait;
   macroObstacles: PlanetObstacle[];
+  compoundsRef?: React.MutableRefObject<Array<{ basis: CompoundBasis; spec: CompoundLayoutSpec }>>;
+  gateStatesRef?: React.MutableRefObject<GateOpenStateMap>;
   exploreInputRef: React.MutableRefObject<ExploreControlInput>;
   liveStateRef: React.MutableRefObject<SphericalHorseLiveState>;
   playerStateRef?: React.MutableRefObject<SphericalPlayerLiveState>;
@@ -128,6 +142,7 @@ interface Props {
   onHoofStep?: (intensity: number) => void;
   onHorseVoiceCue?: (kind: 'nicker' | 'whinny' | 'snort' | 'drink' | 'groom') => void;
   onCompanionEvent?: (message: string) => void;
+  onHorseBlockedNarrow?: () => void;
   onAssetReady?: (report: HorseAssetReport) => void;
 }
 
@@ -159,6 +174,8 @@ export const SphericalHorseRig: React.FC<Props> = ({
   orbitGlobe,
   manualGait,
   macroObstacles,
+  compoundsRef,
+  gateStatesRef,
   exploreInputRef,
   liveStateRef,
   playerStateRef,
@@ -170,6 +187,7 @@ export const SphericalHorseRig: React.FC<Props> = ({
   onHoofStep,
   onHorseVoiceCue,
   onCompanionEvent,
+  onHorseBlockedNarrow,
   onAssetReady,
 }) => {
   const groupRef = useRef<THREE.Group>(null);
@@ -224,6 +242,8 @@ export const SphericalHorseRig: React.FC<Props> = ({
   const stuckStrikesRef = useRef(0);
   const detourTimerRef = useRef(0);
   const detourSignRef = useRef(1);
+  const compoundFloorRadiusRef = useRef<number | null>(null);
+  const lastNarrowNoticeRef = useRef(0);
 
   // Spatial cell cache (~145 m around horse)
   const localObsCacheRef = useRef<{ dir: THREE.Vector3; obs: PlanetObstacle[] }>({
@@ -294,6 +314,7 @@ export const SphericalHorseRig: React.FC<Props> = ({
     skiddingRef.current = false;
     followActiveRef.current = false;
     careTimerRef.current = 0;
+    compoundFloorRadiusRef.current = null;
     habitRef.current = 'idle';
     liveStateRef.current.dir.copy(d);
     liveStateRef.current.forwardTangent.copy(f);
@@ -588,33 +609,65 @@ export const SphericalHorseRig: React.FC<Props> = ({
         samplePlanetNormal(_nextDirTmp.x, _nextDirTmp.y, _nextDirTmp.z, _slopeNorm);
         _moveDirTmp.copy(fwd).multiplyScalar(speedRef.current >= 0 ? 1 : -1);
 
-        if (nextSurf.height < PLANET_MIN_WADE_HEIGHT) {
-          fwd.applyAxisAngle(dir, (turnIn >= 0 ? 1 : -1) * 0.25 * subDt * 12).normalize();
-          speedRef.current *= 0.45;
-        } else if (
-          isSustainedSphericalCliff(dir, _moveDirTmp, currentSurf.height, _nextDirTmp, _slopeNorm, MAX_CLIMB_SLOPE_DEG, 1.12)
-        ) {
-          _slideTmp.crossVectors(dir, _slopeNorm);
-          if (_slideTmp.lengthSq() > 1e-6) {
-            _slideTmp.normalize();
-            if (_slideTmp.dot(_moveDirTmp) < 0) _slideTmp.negate();
-            const slideAng = (Math.abs(speedRef.current) * 0.45 * subDt) / Math.max(100, currentSurf.radius);
-            _nextDirTmp.copy(dir).addScaledVector(_slideTmp, slideAng).normalize();
-            const slideSurf = samplePlanetSurface(_nextDirTmp.x, _nextDirTmp.y, _nextDirTmp.z);
-            samplePlanetNormal(_nextDirTmp.x, _nextDirTmp.y, _nextDirTmp.z, _stepNorm);
-            const slideSlope =
-              (Math.acos(THREE.MathUtils.clamp(_nextDirTmp.dot(_stepNorm), -1, 1)) * 180) / Math.PI;
-            if (slideSurf.height >= PLANET_MIN_WADE_HEIGHT && slideSlope <= stepSlopeDeg + 1.5) {
-              distanceTraveledRef.current += dir.distanceTo(_nextDirTmp) * currentSurf.radius;
-              dir.copy(_nextDirTmp);
-              fwd.addScaledVector(dir, -fwd.dot(dir)).normalize();
-            }
+        const comps = compoundsRef?.current ?? [];
+        const curCompRad = compoundFloorRadiusRef.current ?? currentSurf.radius;
+        const stepCompRes = comps.length > 0
+          ? resolveCompoundMovement({
+              dir: _nextDirTmp,
+              currentWorldRadius: curCompRad,
+              actorRadiusM: 0.9,
+              isHorse: true,
+              compounds: comps,
+              gateStates: gateStatesRef?.current ?? {},
+            })
+          : null;
+
+        if (stepCompRes?.horseBlockedByNarrow) {
+          speedRef.current *= 0.28;
+          const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
+          if (nowMs - lastNarrowNoticeRef.current > 2400) {
+            lastNarrowNoticeRef.current = nowMs;
+            onHorseBlockedNarrow?.();
           }
-          speedRef.current *= 0.72;
-        } else {
+        } else if (stepCompRes?.collided) {
+          speedRef.current *= 0.65;
+        }
+
+        if (stepCompRes?.overrideWorldRadius !== null && stepCompRes?.overrideWorldRadius !== undefined) {
+          compoundFloorRadiusRef.current = stepCompRes.overrideWorldRadius;
           distanceTraveledRef.current += dir.distanceTo(_nextDirTmp) * currentSurf.radius;
           dir.copy(_nextDirTmp);
           fwd.addScaledVector(dir, -fwd.dot(dir)).normalize();
+        } else {
+          compoundFloorRadiusRef.current = null;
+          if (nextSurf.height < PLANET_MIN_WADE_HEIGHT) {
+            fwd.applyAxisAngle(dir, (turnIn >= 0 ? 1 : -1) * 0.25 * subDt * 12).normalize();
+            speedRef.current *= 0.45;
+          } else if (
+            isSustainedSphericalCliff(dir, _moveDirTmp, currentSurf.height, _nextDirTmp, _slopeNorm, MAX_CLIMB_SLOPE_DEG, 1.12)
+          ) {
+            _slideTmp.crossVectors(dir, _slopeNorm);
+            if (_slideTmp.lengthSq() > 1e-6) {
+              _slideTmp.normalize();
+              if (_slideTmp.dot(_moveDirTmp) < 0) _slideTmp.negate();
+              const slideAng = (Math.abs(speedRef.current) * 0.45 * subDt) / Math.max(100, currentSurf.radius);
+              _nextDirTmp.copy(dir).addScaledVector(_slideTmp, slideAng).normalize();
+              const slideSurf = samplePlanetSurface(_nextDirTmp.x, _nextDirTmp.y, _nextDirTmp.z);
+              samplePlanetNormal(_nextDirTmp.x, _nextDirTmp.y, _nextDirTmp.z, _stepNorm);
+              const slideSlope =
+                (Math.acos(THREE.MathUtils.clamp(_nextDirTmp.dot(_stepNorm), -1, 1)) * 180) / Math.PI;
+              if (slideSurf.height >= PLANET_MIN_WADE_HEIGHT && slideSlope <= stepSlopeDeg + 1.5) {
+                distanceTraveledRef.current += dir.distanceTo(_nextDirTmp) * currentSurf.radius;
+                dir.copy(_nextDirTmp);
+                fwd.addScaledVector(dir, -fwd.dot(dir)).normalize();
+              }
+            }
+            speedRef.current *= 0.72;
+          } else {
+            distanceTraveledRef.current += dir.distanceTo(_nextDirTmp) * currentSurf.radius;
+            dir.copy(_nextDirTmp);
+            fwd.addScaledVector(dir, -fwd.dot(dir)).normalize();
+          }
         }
       }
 
@@ -787,28 +840,60 @@ export const SphericalHorseRig: React.FC<Props> = ({
             const nextSurf = samplePlanetSurface(_nextDirTmp.x, _nextDirTmp.y, _nextDirTmp.z);
             samplePlanetNormal(_nextDirTmp.x, _nextDirTmp.y, _nextDirTmp.z, _slopeNorm);
 
-            if (nextSurf.height < PLANET_MIN_WADE_HEIGHT) {
-              fwd.applyAxisAngle(dir, detourSignRef.current * 0.9 * subDt * 6).normalize();
-              speedRef.current *= 0.45;
-              detourTimerRef.current = Math.max(detourTimerRef.current, 0.9);
-            } else if (
-              isSustainedSphericalCliff(dir, fwd, curSurf.height, _nextDirTmp, _slopeNorm, MAX_CLIMB_SLOPE_DEG, 1.12)
-            ) {
-              _slideTmp.crossVectors(dir, _slopeNorm).normalize();
-              if (_slideTmp.dot(fwd) < 0) _slideTmp.negate();
-              _nextDirTmp.copy(dir).addScaledVector(_slideTmp, (2.2 * subDt) / Math.max(100, curSurf.radius)).normalize();
-              const ss = samplePlanetSurface(_nextDirTmp.x, _nextDirTmp.y, _nextDirTmp.z);
-              if (ss.height >= PLANET_MIN_WADE_HEIGHT) {
-                distanceTraveledRef.current += dir.distanceTo(_nextDirTmp) * curSurf.radius;
-                dir.copy(_nextDirTmp);
-                fwd.lerp(_slideTmp, 0.35).addScaledVector(dir, -fwd.dot(dir)).normalize();
-              }
-              detourTimerRef.current = Math.max(detourTimerRef.current, 0.85);
-              speedRef.current *= 0.65;
-            } else {
+            const compsF = compoundsRef?.current ?? [];
+            const curCompRadF = compoundFloorRadiusRef.current ?? curSurf.radius;
+            const followCompRes = compsF.length > 0
+              ? resolveCompoundMovement({
+                  dir: _nextDirTmp,
+                  currentWorldRadius: curCompRadF,
+                  actorRadiusM: 0.9,
+                  isHorse: true,
+                  compounds: compsF,
+                  gateStates: gateStatesRef?.current ?? {},
+                })
+              : null;
+
+            if (followCompRes?.horseBlockedByNarrow) {
+              speedRef.current = 0;
+              followActiveRef.current = false;
+              onCompanionEvent?.('Steed waits safely outside narrow passage');
+              break;
+            }
+            if (followCompRes?.collided) {
+              speedRef.current *= 0.5;
+              detourTimerRef.current = Math.max(detourTimerRef.current, 0.75);
+            }
+
+            if (followCompRes?.overrideWorldRadius !== null && followCompRes?.overrideWorldRadius !== undefined) {
+              compoundFloorRadiusRef.current = followCompRes.overrideWorldRadius;
               distanceTraveledRef.current += dir.distanceTo(_nextDirTmp) * curSurf.radius;
               dir.copy(_nextDirTmp);
               fwd.addScaledVector(dir, -fwd.dot(dir)).normalize();
+            } else {
+              compoundFloorRadiusRef.current = null;
+              if (nextSurf.height < PLANET_MIN_WADE_HEIGHT) {
+                fwd.applyAxisAngle(dir, detourSignRef.current * 0.9 * subDt * 6).normalize();
+                speedRef.current *= 0.45;
+                detourTimerRef.current = Math.max(detourTimerRef.current, 0.9);
+              } else if (
+                isSustainedSphericalCliff(dir, fwd, curSurf.height, _nextDirTmp, _slopeNorm, MAX_CLIMB_SLOPE_DEG, 1.12)
+              ) {
+                _slideTmp.crossVectors(dir, _slopeNorm).normalize();
+                if (_slideTmp.dot(fwd) < 0) _slideTmp.negate();
+                _nextDirTmp.copy(dir).addScaledVector(_slideTmp, (2.2 * subDt) / Math.max(100, curSurf.radius)).normalize();
+                const ss = samplePlanetSurface(_nextDirTmp.x, _nextDirTmp.y, _nextDirTmp.z);
+                if (ss.height >= PLANET_MIN_WADE_HEIGHT) {
+                  distanceTraveledRef.current += dir.distanceTo(_nextDirTmp) * curSurf.radius;
+                  dir.copy(_nextDirTmp);
+                  fwd.lerp(_slideTmp, 0.35).addScaledVector(dir, -fwd.dot(dir)).normalize();
+                }
+                detourTimerRef.current = Math.max(detourTimerRef.current, 0.85);
+                speedRef.current *= 0.65;
+              } else {
+                distanceTraveledRef.current += dir.distanceTo(_nextDirTmp) * curSurf.radius;
+                dir.copy(_nextDirTmp);
+                fwd.addScaledVector(dir, -fwd.dot(dir)).normalize();
+              }
             }
           }
 
@@ -884,7 +969,22 @@ export const SphericalHorseRig: React.FC<Props> = ({
 
     // Float64 world position & Global Shared Floating Origin
     samplePlanetNormal(dir.x, dir.y, dir.z, _slopeNorm);
-    _targetPos64.copy(dir).multiplyScalar(surf.radius + airOffsetRef.current);
+    const compsFinal = compoundsRef?.current ?? [];
+    const curCompRadFinal = compoundFloorRadiusRef.current ?? surf.radius;
+    const compFinal = compsFinal.length > 0
+      ? resolveCompoundMovement({
+          dir,
+          currentWorldRadius: curCompRadFinal,
+          actorRadiusM: 0.9,
+          isHorse: true,
+          compounds: compsFinal,
+          gateStates: gateStatesRef?.current ?? {},
+        })
+      : null;
+
+    const effectiveRadius = compFinal?.overrideWorldRadius ?? surf.radius;
+    compoundFloorRadiusRef.current = compFinal?.overrideWorldRadius ?? null;
+    _targetPos64.copy(dir).multiplyScalar(effectiveRadius + airOffsetRef.current);
 
     if (orbitGlobe) {
       renderOriginRef.current.set(0, 0, 0);
@@ -969,6 +1069,16 @@ export const SphericalHorseRig: React.FC<Props> = ({
       }
     );
 
+    let matchedBaseRadius: number | null = null;
+    if (compFinal?.roomId) {
+      for (const c of compsFinal) {
+        if (dir.distanceTo(c.basis.anchorDir) < 140 / PLANET_SEA_RADIUS) {
+          matchedBaseRadius = c.basis.baseRadius;
+          break;
+        }
+      }
+    }
+
     const live = liveStateRef.current;
     live.dir.copy(dir);
     live.worldPos.copy(_targetPos64);
@@ -978,7 +1088,10 @@ export const SphericalHorseRig: React.FC<Props> = ({
     live.distanceTraveledM = distanceTraveledRef.current;
     live.activeGait = effectiveGait;
     live.movementState = movementState;
-    live.surfaceKind = surfaceTuning.kind;
+    live.surfaceKind =
+      compFinal?.roomId && compFinal.roomId !== 'royal_gardens'
+        ? 'stone'
+        : surfaceTuning.kind;
     live.slopeDeg = +currentSlopeDeg.toFixed(1);
     live.stamina = +staminaRef.current.toFixed(2);
     live.sprintExhausted = sprintExhaustedRef.current;
@@ -993,6 +1106,12 @@ export const SphericalHorseRig: React.FC<Props> = ({
     live.groomCount = groomCountRef.current;
     live.activeRegion = getPlanetRegionAtDir(dir);
     live.jumpableNearby = jumpableNearby;
+    live.roomId = compFinal?.roomId ?? null;
+    live.roomName = compFinal?.roomName ?? null;
+    live.isInterior = compFinal?.isInterior ?? false;
+    live.ceilingRelY = compFinal?.ceilingRelY ?? null;
+    live.compoundBaseRadius = matchedBaseRadius;
+    live.nearbyInteractable = compFinal?.nearbyInteractable ?? null;
 
     if (onHoofStep && airOffsetRef.current <= 0.04) {
       if (effectiveGait === 'Walk' || effectiveGait === 'Trot' || effectiveGait === 'Gallop') {

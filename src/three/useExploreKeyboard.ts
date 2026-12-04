@@ -7,6 +7,8 @@ export interface ExploreExtraKeyHandlers {
   onCallHorse?: () => void;
   onFeedHorse?: () => void;
   onGroomHorse?: () => void;
+  onInteract?: () => void;
+  onToggleAtlas?: () => void;
 }
 
 /** Shared keyboard WASD / Arrows / Shift / Space / Escape listener for horse riding modes. */
@@ -91,6 +93,12 @@ export function useExploreKeyboard(
       }
       if (e.code === 'KeyG' && !e.repeat) {
         extraRef.current?.onGroomHorse?.();
+      }
+      if (e.code === 'KeyR' && !e.repeat) {
+        extraRef.current?.onInteract?.();
+      }
+      if ((e.code === 'KeyJ' || e.code === 'KeyM') && !e.repeat) {
+        extraRef.current?.onToggleAtlas?.();
       }
       if (e.code === 'Space' && !e.repeat) {
         exploreInputRef.current.jumpQueued = true;

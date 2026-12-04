@@ -21,10 +21,12 @@ interface Props {
   bondAffinity?: number;
   companionMessage?: string | null;
   interactPromptText?: string | null;
+  worldInteractLabel?: string | null;
   onMountToggle?: () => void;
   onCallHorse?: () => void;
   onFeedHorse?: () => void;
   onGroomHorse?: () => void;
+  onWorldInteract?: () => void;
 }
 
 interface TelemetrySnapshot {
@@ -52,10 +54,12 @@ export const ExploreControlsOverlay: React.FC<Props> = ({
   bondAffinity,
   companionMessage,
   interactPromptText,
+  worldInteractLabel,
   onMountToggle,
   onCallHorse,
   onFeedHorse,
   onGroomHorse,
+  onWorldInteract,
 }) => {
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>({
     speedKmh: 0,
@@ -342,6 +346,19 @@ export const ExploreControlsOverlay: React.FC<Props> = ({
                       className="px-2.5 py-1 rounded-full bg-gold/90 text-obsidian border border-gold-bright font-sub font-bold text-[10px] uppercase tracking-wider shadow-gold touch-manipulation"
                     >
                       {mounted ? 'Dismount' : 'Mount'}
+                    </button>
+                  )}
+                  {worldInteractLabel && onWorldInteract && (
+                    <button
+                      type="button"
+                      aria-label={worldInteractLabel}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onWorldInteract();
+                      }}
+                      className="px-2.5 py-1 rounded-full bg-cyan-electric/90 text-obsidian border border-cyan-mist font-sub font-bold text-[10px] uppercase tracking-wider shadow-md touch-manipulation"
+                    >
+                      Interact
                     </button>
                   )}
                 </div>
