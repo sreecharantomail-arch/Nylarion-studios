@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Camera, Gamepad2, Heart, LogOut, Sparkles, Volume2, Zap } from 'lucide-react';
+import { ArrowUp, Camera, Compass, Gamepad2, Heart, LogOut, Sparkles, Volume2, Zap } from 'lucide-react';
 import type { HorseGait } from '../chapters/chapterConfigs';
 import type { ExploreControlInput, HorseLiveTransform } from '../RiggedWhiteHorse';
 import { getAreaInfoAtPosition } from './forestTerrain';
@@ -21,10 +21,14 @@ interface Props {
   bondAffinity?: number;
   companionMessage?: string | null;
   interactPromptText?: string | null;
+  worldInteractLabel?: string | null;
+  atlasBadgeLabel?: string | null;
   onMountToggle?: () => void;
   onCallHorse?: () => void;
   onFeedHorse?: () => void;
   onGroomHorse?: () => void;
+  onWorldInteract?: () => void;
+  onToggleAtlas?: () => void;
 }
 
 interface TelemetrySnapshot {
@@ -52,10 +56,14 @@ export const ExploreControlsOverlay: React.FC<Props> = ({
   bondAffinity,
   companionMessage,
   interactPromptText,
+  worldInteractLabel,
+  atlasBadgeLabel,
   onMountToggle,
   onCallHorse,
   onFeedHorse,
   onGroomHorse,
+  onWorldInteract,
+  onToggleAtlas,
 }) => {
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>({
     speedKmh: 0,
@@ -190,6 +198,17 @@ export const ExploreControlsOverlay: React.FC<Props> = ({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2">
+            {onToggleAtlas && (
+              <button
+                type="button"
+                onClick={onToggleAtlas}
+                aria-label="Open World Atlas"
+                className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-[10px] sm:text-[11px] font-sub font-semibold uppercase tracking-wider border border-emerald-400/50 bg-midnight/85 text-emerald-300 hover:bg-emerald-500/15 flex items-center gap-1 transition"
+              >
+                <Compass className="w-3.5 h-3.5" />
+                {atlasBadgeLabel || 'Atlas'}
+              </button>
+            )}
             {onCycleCamera && cameraModeLabel && (
               <button
                 type="button"
@@ -344,6 +363,19 @@ export const ExploreControlsOverlay: React.FC<Props> = ({
                       {mounted ? 'Dismount' : 'Mount'}
                     </button>
                   )}
+                  {worldInteractLabel && onWorldInteract && (
+                    <button
+                      type="button"
+                      aria-label={worldInteractLabel}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onWorldInteract();
+                      }}
+                      className="px-2.5 py-1 rounded-full bg-cyan-electric/90 text-obsidian border border-cyan-mist font-sub font-bold text-[10px] uppercase tracking-wider shadow-md touch-manipulation"
+                    >
+                      Interact
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -430,6 +462,12 @@ export const ExploreControlsOverlay: React.FC<Props> = ({
               <span>
                 <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-cyan-mist font-bold mr-1">C</kbd>
                 Camera
+              </span>
+            )}
+            {onToggleAtlas && (
+              <span>
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300 font-bold mr-1">J</kbd>
+                Atlas
               </span>
             )}
             <span>

@@ -174,6 +174,37 @@ export const RoyalLuxuryCastle: React.FC<Props> = ({ quality, mats }) => {
     });
     slatePieces.push({ geometry: new THREE.BoxGeometry(15.0, 1.2, 22.4), pos: [hx, hf + 11.4, 0] });
 
+    // 5. Royal Stables North Wing (local x=-6..+6, z=-22..-14.8, open courtyard overhang)
+    marbleFloorPieces.push({ geometry: new THREE.BoxGeometry(12.6, 0.14, 7.6), pos: [-1.0, -0.02, -18.4] });
+    ashlarPieces.push(
+      { geometry: new THREE.BoxGeometry(12.8, 3.8, 0.8), pos: [-1.0, 1.9, -22.2] },
+      { geometry: new THREE.BoxGeometry(0.8, 3.8, 7.6), pos: [-7.2, 1.9, -18.4] },
+      { geometry: new THREE.BoxGeometry(0.8, 3.8, 7.6), pos: [5.2, 1.9, -18.4] }
+    );
+    slatePieces.push({ geometry: new THREE.BoxGeometry(13.6, 0.55, 8.6), pos: [-1.0, 4.15, -18.4] });
+    marblePieces.push({ geometry: new THREE.BoxGeometry(2.6, 0.65, 1.1), pos: [-1.0, 0.32, -16.8] }); // Water trough
+
+    // 6. East Royal Gardens Gazebo Pavilion & Reflection Basin (local x=23..33, z=-9..+9)
+    marbleFloorPieces.push({ geometry: new THREE.BoxGeometry(11.0, 0.14, 18.0), pos: [27.5, -0.02, 0] });
+    marblePieces.push(
+      { geometry: new THREE.CylinderGeometry(3.2, 3.4, 0.35, 8), pos: [28.0, 0.18, -4.5] },
+      { geometry: new THREE.CylinderGeometry(3.8, 4.0, 0.42, 16), pos: [27.5, 0.2, 4.6] }
+    );
+    for (let ga = 0; ga < 6; ga++) {
+      const th = (ga / 6) * Math.PI * 2;
+      marblePieces.push({
+        geometry: new THREE.CylinderGeometry(0.18, 0.2, 3.2, 8),
+        pos: [28.0 + Math.cos(th) * 2.7, 1.75, -4.5 + Math.sin(th) * 2.7],
+      });
+    }
+    slatePieces.push({ geometry: new THREE.ConeGeometry(3.5, 2.2, 8), pos: [28.0, 4.4, -4.5] });
+    goldPieces.push({ geometry: new THREE.SphereGeometry(0.26, 8, 8), pos: [28.0, 5.65, -4.5] });
+    hedgePieces.push(
+      { geometry: new THREE.BoxGeometry(1.1, 0.9, 6.2), pos: [23.2, 0.45, -5.2] },
+      { geometry: new THREE.BoxGeometry(1.1, 0.9, 6.2), pos: [23.2, 0.45, 5.2] }
+    );
+    waterVeilPieces.push({ geometry: new THREE.CircleGeometry(3.55, 16), pos: [27.5, 0.38, 4.6], rot: [-Math.PI / 2, 0, 0] });
+
     return {
       marble: mergeStaticPieces(marblePieces),
       marbleFloor: mergeStaticPieces(marbleFloorPieces),

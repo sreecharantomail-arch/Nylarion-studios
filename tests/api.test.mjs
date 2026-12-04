@@ -229,4 +229,21 @@ test('Admin routes require auth + CSRF, support CRUD and validate file upload ma
   assert.equal(inqRes.status, 200);
   const { inquiries } = await inqRes.json();
   assert.ok(inquiries.some((i) => i.email === 'tester@example.com'));
+
+  // Stage 6: Persistent World Atlas discovery recording & idempotent lookup
+  const pid = 'test_explorer_stage6';
+  const postDisc = await fetch(`${baseUrl}/api/discoveries`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      profileId: pid,
+      landmarkId: 'sunspire_royal_citadel',
+      regionId: 'forest-royal',
+    }),
+  });
+  assert.equal(postDisc.status, 201);
+  const getDisc = await fetch(`${baseUrl}/api/discoveries?profileId=${encodeURIComponent(pid)}`);
+  assert.equal(getDisc.status, 200);
+  const discJson = await getDisc.json();
+  assert.ok(discJson.discoveredIds.includes('sunspire_royal_citadel'));
 });

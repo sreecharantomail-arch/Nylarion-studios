@@ -24,6 +24,7 @@ import {
   findSafeDismountDir,
   generatePlanetMacroLayout,
   getPlanetRegionAtDir,
+  LANDMARKS_GEO,
   PLANET_REGIONS,
   PLANET_SEA_RADIUS,
   type PlanetObstacle,
@@ -31,6 +32,31 @@ import {
   refreshSphericalObstacleCache,
   samplePlanetSurface,
 } from './planetMath';
+import {
+  type CastleInteractable,
+  FORGOTTEN_KEEP_SPEC,
+  ROYAL_CITADEL_SPEC,
+} from './planetCastleData';
+import {
+  buildActivePlanetCompounds,
+  compoundLocalToSphere,
+  createInitialGateStates,
+  type GateOpenStateMap,
+} from './planetCastlePhysics';
+import { useCastlePbrMaterials } from '../castles/CastlePbrMaterials';
+import { RoyalCitadelComplex } from './RoyalCitadelComplex';
+import { ForgottenKeepComplex } from './ForgottenKeepComplex';
+import { api } from '../../services/api';
+import {
+  getLandmarkChordRadius,
+  getOrCreateExplorerProfileId,
+  loadLocalDiscoveryIds,
+  saveLocalDiscoveryIds,
+  WORLD_DISCOVERY_LANDMARKS,
+  type WorldDiscoveryLandmark,
+} from './planetDiscovery';
+import { DiscoveryMonumentsLayer } from './DiscoveryMonumentsLayer';
+import { WorldAtlasModal } from './WorldAtlasModal';
 import { PLANET_QUALITY_PROFILES } from './planetQuality';
 import { PlanetTerrainMesh } from './PlanetTerrainMesh';
 import { SphericalOceanMesh } from './SphericalOceanMesh';
@@ -100,6 +126,8 @@ interface CameraSunRigProps {
   horseSpeedRef: React.MutableRefObject<number>;
   wildlifeSummaryRef: React.MutableRefObject<WildlifeSnapshotSummary | null>;
   tracksRef: React.MutableRefObject<TracksHandle | null>;
+  gateStatesRef?: React.MutableRefObject<GateOpenStateMap>;
+  discoveredCountRef?: React.MutableRefObject<{ found: number; ids: string[]; atlasOpen: boolean }>;
   onThunder: (intensity: number) => void;
   onEnvUiSync: (env: PlanetEnvironmentSnapshot, coastalProximity: number) => void;
   paused: boolean;
@@ -148,6 +176,8 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
   horseSpeedRef,
   wildlifeSummaryRef,
   tracksRef,
+  gateStatesRef,
+  discoveredCountRef,
   onThunder,
   onEnvUiSync,
   paused,
@@ -373,7 +403,13 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
       const speedNorm = THREE.MathUtils.clamp(Math.abs(focusSpeed) / (onFoot ? 5.2 : 13.6), 0, 1);
       const isCin = cameraMode === 'cinematic' && exploreMode;
       const dynPitch = isCin ? Math.max(0.11, camState.pitch - speedNorm * 0.045) : camState.pitch;
-      const dynDist = isCin ? camState.distance + speedNorm * (onFoot ? 0.45 : 0.85) : camState.distance;
+      const activeRoomState = onFoot ? playerLive : live;
+      const isRoomInterior = Boolean(activeRoomState.isInterior);
+      const roomCeilRelY = activeRoomState.ceilingRelY;
+      const rawDist = isCin ? camState.distance + speedNorm * (onFoot ? 0.45 : 0.85) : camState.distance;
+      const dynDist = isRoomInterior
+        ? Math.min(rawDist, roomCeilRelY !== null && roomCeilRelY < 6.2 ? 3.25 : 4.65)
+        : rawDist;
 
       // Soften vertical tracking during jump arcs so the leap feels dynamic and horizon stays steady
       _camHorseBase
@@ -391,27 +427,43 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
         .addScaledVector(_camRight, sinY * horiz)
         .addScaledVector(_camUp, Math.max(0.82, vert + (cameraMode === 'closeup' ? 0.58 : onFoot ? 0.62 : 0.72)));
 
-      // 6-step terrain anti-clip ray along camera sightline across 10 km sphere
-      for (const tCheck of [0.2, 0.36, 0.52, 0.68, 0.84, 1.0]) {
-        _lerpPt.lerpVectors(_camHorseBase, _desiredPos64, tCheck);
-        const len = _lerpPt.length() || 1;
-        _dirNorm.copy(_lerpPt).divideScalar(len);
-        const groundR =
-          Math.max(
-            PLANET_SEA_RADIUS,
-            samplePlanetSurface(_dirNorm.x, _dirNorm.y, _dirNorm.z).radius
-          ) + (tCheck > 0.82 ? 1.15 : 0.8);
-        if (len < groundR) {
-          if (tCheck > 0.82) {
-            _desiredPos64.copy(_dirNorm).multiplyScalar(groundR);
-          } else {
-            _desiredPos64.addScaledVector(_camUp, groundR - len + 0.38);
+      if (isRoomInterior && roomCeilRelY !== null && activeRoomState.compoundBaseRadius) {
+        // Indoor ceiling & floor safety clamp so camera stays cleanly inside chambers/stairwells/crypts
+        const floorR = _blendActorPos.length();
+        const maxCamR = activeRoomState.compoundBaseRadius + roomCeilRelY - 0.52;
+        const curCamR = _desiredPos64.length();
+        if (curCamR > maxCamR) {
+          _dirNorm.copy(_desiredPos64).divideScalar(curCamR || 1);
+          _desiredPos64.copy(_dirNorm).multiplyScalar(maxCamR);
+        }
+        const minCamR = floorR + 0.55;
+        if (_desiredPos64.length() < minCamR) {
+          _dirNorm.copy(_desiredPos64).divideScalar(_desiredPos64.length() || 1);
+          _desiredPos64.copy(_dirNorm).multiplyScalar(minCamR);
+        }
+      } else {
+        // 6-step terrain anti-clip ray along camera sightline across 10 km sphere
+        for (const tCheck of [0.2, 0.36, 0.52, 0.68, 0.84, 1.0]) {
+          _lerpPt.lerpVectors(_camHorseBase, _desiredPos64, tCheck);
+          const len = _lerpPt.length() || 1;
+          _dirNorm.copy(_lerpPt).divideScalar(len);
+          const groundR =
+            Math.max(
+              PLANET_SEA_RADIUS,
+              samplePlanetSurface(_dirNorm.x, _dirNorm.y, _dirNorm.z).radius
+            ) + (tCheck > 0.82 ? 1.15 : 0.8);
+          if (len < groundR) {
+            if (tCheck > 0.82) {
+              _desiredPos64.copy(_dirNorm).multiplyScalar(groundR);
+            } else {
+              _desiredPos64.addScaledVector(_camUp, groundR - len + 0.38);
+            }
           }
         }
       }
 
-      // Macro obstacle (castles/cliffs/towers) sightline collision lift so walls never occlude traveler
-      if (exploreMode && macroObstacles.length > 0) {
+      // Macro obstacle (castles/cliffs/towers) sightline collision lift outside interiors
+      if (exploreMode && !isRoomInterior && macroObstacles.length > 0) {
         const obsCut = 28 / PLANET_SEA_RADIUS;
         _lerpPt.copy(_desiredPos64);
         const camLen = _lerpPt.length() || 1;
@@ -537,8 +589,11 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
         fillLightRef.current.intensity = env.fillIntensity;
       }
       if (ambientLightRef.current) {
+        const roomNow = onFoot ? playerLive : live;
         ambientLightRef.current.color.copy(env.ambientColor);
-        ambientLightRef.current.intensity = env.ambientIntensity;
+        ambientLightRef.current.intensity = roomNow.isInterior
+          ? Math.max(env.ambientIntensity * 1.42, roomNow.roomId?.includes('crypt') ? 0.62 : 1.05)
+          : env.ambientIntensity;
       }
       if (hemiLightRef.current) {
         hemiLightRef.current.color.copy(env.hemiSkyColor);
@@ -560,7 +615,7 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
       onEnvUiSync(env, coastal);
     }
 
-    // Read-only telemetry handle for automated performance & scale benchmarking
+    // Read-only telemetry handle for automated performance & scale benchmarking (zero per-frame allocations)
     const w = window as unknown as { __NYLARION_PLANET_DEBUG__?: Record<string, unknown> };
     const s = liveStateRef.current;
     const p = playerStateRef.current;
@@ -570,57 +625,80 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
     const lon = (Math.atan2(activeD.x, activeD.z) * 180) / Math.PI;
     const pLat = (Math.asin(Math.max(-1, Math.min(1, p.dir.y))) * 180) / Math.PI;
     const pLon = (Math.atan2(p.dir.x, p.dir.z) * 180) / Math.PI;
-    w.__NYLARION_PLANET_DEBUG__ = {
-      seaRadiusM: PLANET_SEA_RADIUS,
-      mounted: s.mounted,
-      latDeg: +lat.toFixed(4),
-      lonDeg: +lon.toFixed(4),
-      elevationM: +(activeWPos.length() - PLANET_SEA_RADIUS).toFixed(2),
-      distanceTraveledM: +s.distanceTraveledM.toFixed(2),
-      activeRegion: onFoot ? p.activeRegion : s.activeRegion,
-      activeGait: s.activeGait,
-      movementState: s.movementState,
-      surfaceKind: s.surfaceKind,
-      slopeDeg: s.slopeDeg,
-      stamina: s.stamina,
-      isBraking: s.isBraking,
-      isReversing: s.isReversing,
-      speedKmh: Math.round((onFoot ? p.speed : s.speed) * 3.6),
-      horsePosM: [+s.worldPos.x.toFixed(2), +s.worldPos.y.toFixed(2), +s.worldPos.z.toFixed(2)],
-      playerGait: p.gait,
-      playerSpeedKmh: Math.round(p.speed * 3.6),
-      playerAirOffset: +p.airOffset.toFixed(3),
-      playerSurfaceKind: p.surfaceKind,
-      playerSlopeDeg: p.slopeDeg,
-      playerLatDeg: +pLat.toFixed(4),
-      playerLonDeg: +pLon.toFixed(4),
-      playerPosM: [+p.worldPos.x.toFixed(2), +p.worldPos.y.toFixed(2), +p.worldPos.z.toFixed(2)],
-      horseToPlayerDistM: +s.worldPos.distanceTo(p.worldPos).toFixed(2),
-      horseHabit: s.horseHabit,
-      horseFollowActive: s.horseFollowActive,
-      bondAffinity: s.bondAffinity,
-      treatCount: s.treatCount,
-      groomCount: s.groomCount,
-      explorerReady,
-      cameraMode,
-      camDist: +camStateRef.current.distance.toFixed(2),
-      camFov: +((camera as THREE.PerspectiveCamera).fov || 48).toFixed(1),
-      solarHour: +env.solarHour.toFixed(2),
-      timeLabel: env.timeLabel,
-      localSunElev: +env.localSunElev.toFixed(3),
-      weather: env.weather,
-      weatherLabel: env.weatherLabel,
-      windSpeedMs: env.windSpeedMs,
-      wetness: +env.wetness.toFixed(2),
-      drawCalls: gl.info.render.calls,
-      triangles: gl.info.render.triangles,
-      geometries: gl.info.memory.geometries,
-      textures: gl.info.memory.textures,
-      programs: gl.info.programs?.length ?? null,
-      quality,
-      sceneChildren: scene.children.length,
-      wildlife: wildlifeSummaryRef.current,
-    };
+    let dbg = w.__NYLARION_PLANET_DEBUG__;
+    if (!dbg) {
+      dbg = {
+        seaRadiusM: PLANET_SEA_RADIUS,
+        horsePosM: [0, 0, 0],
+        playerPosM: [0, 0, 0],
+      };
+      w.__NYLARION_PLANET_DEBUG__ = dbg;
+    }
+    const hp = dbg.horsePosM as [number, number, number];
+    hp[0] = +s.worldPos.x.toFixed(2);
+    hp[1] = +s.worldPos.y.toFixed(2);
+    hp[2] = +s.worldPos.z.toFixed(2);
+    const pp = dbg.playerPosM as [number, number, number];
+    pp[0] = +p.worldPos.x.toFixed(2);
+    pp[1] = +p.worldPos.y.toFixed(2);
+    pp[2] = +p.worldPos.z.toFixed(2);
+    dbg.mounted = s.mounted;
+    dbg.latDeg = +lat.toFixed(4);
+    dbg.lonDeg = +lon.toFixed(4);
+    dbg.elevationM = +(activeWPos.length() - PLANET_SEA_RADIUS).toFixed(2);
+    dbg.distanceTraveledM = +s.distanceTraveledM.toFixed(2);
+    dbg.activeRegion = onFoot ? p.activeRegion : s.activeRegion;
+    dbg.activeGait = s.activeGait;
+    dbg.movementState = s.movementState;
+    dbg.surfaceKind = s.surfaceKind;
+    dbg.slopeDeg = s.slopeDeg;
+    dbg.stamina = s.stamina;
+    dbg.isBraking = s.isBraking;
+    dbg.isReversing = s.isReversing;
+    dbg.speedKmh = Math.round((onFoot ? p.speed : s.speed) * 3.6);
+    dbg.playerGait = p.gait;
+    dbg.playerSpeedKmh = Math.round(p.speed * 3.6);
+    dbg.playerAirOffset = +p.airOffset.toFixed(3);
+    dbg.playerSurfaceKind = p.surfaceKind;
+    dbg.playerSlopeDeg = p.slopeDeg;
+    dbg.playerLatDeg = +pLat.toFixed(4);
+    dbg.playerLonDeg = +pLon.toFixed(4);
+    dbg.horseToPlayerDistM = +s.worldPos.distanceTo(p.worldPos).toFixed(2);
+    dbg.horseHabit = s.horseHabit;
+    dbg.horseFollowActive = s.horseFollowActive;
+    dbg.bondAffinity = s.bondAffinity;
+    dbg.treatCount = s.treatCount;
+    dbg.groomCount = s.groomCount;
+    dbg.explorerReady = explorerReady;
+    dbg.cameraMode = cameraMode;
+    dbg.camDist = +camStateRef.current.distance.toFixed(2);
+    dbg.camFov = +((camera as THREE.PerspectiveCamera).fov || 48).toFixed(1);
+    dbg.solarHour = +env.solarHour.toFixed(2);
+    dbg.timeLabel = env.timeLabel;
+    dbg.localSunElev = +env.localSunElev.toFixed(3);
+    dbg.weather = env.weather;
+    dbg.weatherLabel = env.weatherLabel;
+    dbg.windSpeedMs = env.windSpeedMs;
+    dbg.wetness = +env.wetness.toFixed(2);
+    dbg.drawCalls = gl.info.render.calls;
+    dbg.triangles = gl.info.render.triangles;
+    dbg.geometries = gl.info.memory.geometries;
+    dbg.textures = gl.info.memory.textures;
+    dbg.programs = gl.info.programs?.length ?? null;
+    dbg.quality = quality;
+    dbg.sceneChildren = scene.children.length;
+    dbg.wildlife = wildlifeSummaryRef.current;
+    const activeActor = onFoot ? p : s;
+    dbg.roomId = activeActor.roomId;
+    dbg.roomName = activeActor.roomName;
+    dbg.isInterior = activeActor.isInterior;
+    dbg.ceilingRelY = activeActor.ceilingRelY;
+    dbg.nearbyInteractableId = activeActor.nearbyInteractable?.id ?? null;
+    dbg.gateStates = gateStatesRef ? gateStatesRef.current : {};
+    dbg.discoveredCount = discoveredCountRef?.current.found ?? 0;
+    dbg.discoveredIds = discoveredCountRef?.current.ids ?? [];
+    dbg.totalLandmarks = WORLD_DISCOVERY_LANDMARKS.length;
+    dbg.atlasOpen = discoveredCountRef?.current.atlasOpen ?? false;
   });
 
   if (orbitGlobe) {
@@ -637,6 +715,46 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
   }
   return null;
 };
+
+function PlanetCastlesBundle({
+  quality,
+  startLoading,
+  orbitGlobe,
+  renderOriginRef,
+  camWorld64Ref,
+  gateStatesRef,
+}: {
+  quality: GraphicsQuality;
+  startLoading: boolean;
+  orbitGlobe: boolean;
+  renderOriginRef: React.MutableRefObject<THREE.Vector3>;
+  camWorld64Ref: React.MutableRefObject<THREE.Vector3>;
+  gateStatesRef: React.MutableRefObject<GateOpenStateMap>;
+}) {
+  const sharedCastleMats = useCastlePbrMaterials();
+  return (
+    <>
+      <RoyalCitadelComplex
+        quality={quality}
+        startLoading={startLoading}
+        orbitGlobe={orbitGlobe}
+        castleMats={sharedCastleMats}
+        renderOriginRef={renderOriginRef}
+        camWorld64Ref={camWorld64Ref}
+        gateStatesRef={gateStatesRef}
+      />
+      <ForgottenKeepComplex
+        quality={quality}
+        startLoading={startLoading}
+        orbitGlobe={orbitGlobe}
+        castleMats={sharedCastleMats}
+        renderOriginRef={renderOriginRef}
+        camWorld64Ref={camWorld64Ref}
+        gateStatesRef={gateStatesRef}
+      />
+    </>
+  );
+}
 
 export const PlanetScene: React.FC = () => {
   const { quality, reducedMotion, guideOpen } = useStudio();
@@ -688,6 +806,63 @@ export const PlanetScene: React.FC = () => {
   });
 
   const macroLayout = useMemo(() => generatePlanetMacroLayout(), []);
+  const compoundsRef = useRef(
+    buildActivePlanetCompounds(LANDMARKS_GEO.royalCitadel, LANDMARKS_GEO.ancientKeep, FORGOTTEN_KEEP_SPEC)
+  );
+  const gateStatesRef = useRef<GateOpenStateMap>(
+    createInitialGateStates([ROYAL_CITADEL_SPEC, FORGOTTEN_KEEP_SPEC])
+  );
+  const [nearbyInteractable, setNearbyInteractable] = useState<CastleInteractable | null>(null);
+  const [gateOpenVersion, setGateOpenVersion] = useState(0);
+  const [atlasOpen, setAtlasOpen] = useState(false);
+  const [discoveredIds, setDiscoveredIds] = useState<string[]>(() => loadLocalDiscoveryIds());
+  const [discoveryBanner, setDiscoveryBanner] = useState<WorldDiscoveryLandmark | null>(null);
+  const profileIdRef = useRef<string>(getOrCreateExplorerProfileId());
+  const discoveredIdsRef = useRef<string[]>(discoveredIds);
+  const discoveryDebugRef = useRef<{ found: number; ids: string[]; atlasOpen: boolean }>({
+    found: discoveredIds.length,
+    ids: discoveredIds,
+    atlasOpen: false,
+  });
+  const discoveryBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  discoveredIdsRef.current = discoveredIds;
+  discoveryDebugRef.current = {
+    found: discoveredIds.length,
+    ids: discoveredIds,
+    atlasOpen,
+  };
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .getDiscoveries(profileIdRef.current)
+      .then((res) => {
+        if (!alive || !Array.isArray(res.discoveredIds)) return;
+        const merged = Array.from(new Set([...loadLocalDiscoveryIds(), ...res.discoveredIds]));
+        discoveredIdsRef.current = merged;
+        saveLocalDiscoveryIds(merged);
+        setDiscoveredIds(merged);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onGlobalAtlasKey = (e: KeyboardEvent) => {
+      if (guideOpen || e.repeat) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.code === 'KeyJ' || e.code === 'KeyM') {
+        setAtlasOpen((v) => !v);
+      } else if (e.code === 'Escape' && atlasOpen) {
+        setAtlasOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onGlobalAtlasKey);
+    return () => window.removeEventListener('keydown', onGlobalAtlasKey);
+  }, [guideOpen, atlasOpen]);
 
   const exploreInputRef = useRef<ExploreControlInput>({
     forward: 0,
@@ -772,6 +947,12 @@ export const PlanetScene: React.FC = () => {
     groomCount: 0,
     activeRegion: 'forest-royal',
     jumpableNearby: false,
+    roomId: null,
+    roomName: null,
+    isInterior: false,
+    ceilingRelY: null,
+    compoundBaseRadius: null,
+    nearbyInteractable: null,
   });
 
   const playerStateRef = useRef<SphericalPlayerLiveState>({
@@ -784,6 +965,12 @@ export const PlanetScene: React.FC = () => {
     surfaceKind: 'grass',
     slopeDeg: 0.1,
     activeRegion: 'forest-royal',
+    roomId: null,
+    roomName: null,
+    isInterior: false,
+    ceilingRelY: null,
+    compoundBaseRadius: null,
+    nearbyInteractable: null,
   });
 
   const overlayTransformProxyRef = useRef<HorseLiveTransform>({
@@ -813,6 +1000,21 @@ export const PlanetScene: React.FC = () => {
         overlayTransformProxyRef.current.activeGait = p.gait as HorseGait;
         overlayTransformProxyRef.current.jumpableNearby = false;
       }
+      const activeInter = (isMountedNow || !exploreMode ? s.nearbyInteractable : p.nearbyInteractable) ?? null;
+      setNearbyInteractable((prev) => (prev?.id === activeInter?.id ? prev : activeInter));
+
+      // Stage 6: Proximity Landmark Discovery Scanner (zero-overhead 12.5Hz spherical chord check)
+      const travDir = isMountedNow || !exploreMode ? s.dir : p.dir;
+      const curRoomId = isMountedNow || !exploreMode ? s.roomId : p.roomId;
+      for (let i = 0; i < WORLD_DISCOVERY_LANDMARKS.length; i++) {
+        const lm = WORLD_DISCOVERY_LANDMARKS[i];
+        if (discoveredIdsRef.current.includes(lm.id)) continue;
+        if (lm.requiresRoomId && curRoomId !== lm.requiresRoomId) continue;
+        if (travDir.distanceTo(lm.dir) <= getLandmarkChordRadius(lm)) {
+          unlockDiscovery(lm);
+        }
+      }
+
       const distM = Math.round(s.worldPos.distanceTo(p.worldPos));
       const nearHorse = isMountedNow || distM <= 4.35;
       const bondPct = Math.round(s.bondAffinity * 100);
@@ -871,8 +1073,24 @@ export const PlanetScene: React.FC = () => {
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (discoveryBannerTimerRef.current) clearTimeout(discoveryBannerTimerRef.current);
     };
   }, []);
+
+  const unlockDiscovery = (lm: WorldDiscoveryLandmark) => {
+    if (discoveredIdsRef.current.includes(lm.id)) return;
+    const next = [...discoveredIdsRef.current, lm.id];
+    discoveredIdsRef.current = next;
+    saveLocalDiscoveryIds(next);
+    setDiscoveredIds(next);
+    api.recordDiscovery(profileIdRef.current, lm.id, lm.region).catch(() => {});
+    playChime(lm.isSecret ? 1.42 : 1.24);
+    setDiscoveryBanner(lm);
+    if (discoveryBannerTimerRef.current) clearTimeout(discoveryBannerTimerRef.current);
+    discoveryBannerTimerRef.current = setTimeout(() => {
+      setDiscoveryBanner(null);
+    }, 4200);
+  };
 
   const cycleCameraMode = () => {
     setCameraMode((prev) =>
@@ -898,13 +1116,15 @@ export const PlanetScene: React.FC = () => {
         .normalize();
       const stamp = ++spawnStampRef.current;
 
+      const floorRadius = horse.worldPos.length();
       playerSpawnSeedRef.current = {
         dir: safeDir.clone(),
         forwardTangent: fwd.clone(),
         stamp,
+        worldRadius: horse.roomId ? floorRadius : null,
       };
       playerStateRef.current.dir.copy(safeDir);
-      playerStateRef.current.worldPos.copy(safeDir).multiplyScalar(surf.radius);
+      playerStateRef.current.worldPos.copy(safeDir).multiplyScalar(horse.roomId ? floorRadius : surf.radius);
       playerStateRef.current.forwardTangent.copy(fwd);
       playerStateRef.current.speed = 0;
       playerStateRef.current.airOffset = 0;
@@ -955,7 +1175,34 @@ export const PlanetScene: React.FC = () => {
     }
   };
 
-  useExploreKeyboard(exploreMode, guideOpen, exploreInputRef, () => {
+  const handleWorldInteract = () => {
+    if (!exploreMode || orbitGlobe) return;
+    const active = mounted ? liveStateRef.current.nearbyInteractable : playerStateRef.current.nearbyInteractable;
+    if (!active) return;
+
+    setInteractSeq((s) => s + 1);
+    if (active.kind === 'gate' || active.kind === 'door') {
+      const nextOpen = !gateStatesRef.current[active.id];
+      gateStatesRef.current[active.id] = nextOpen;
+      setGateOpenVersion((v) => v + 1);
+      playChime(nextOpen ? 1.18 : 0.86);
+      showCompanionToast(`${active.label}: ${nextOpen ? 'Opened' : 'Closed'}`);
+    } else if (active.kind === 'stable') {
+      setCareAction({ kind: 'groom', seq: ++careSeqRef.current });
+      liveStateRef.current.stamina = 1.0;
+      playHorseVoiceCue('drink');
+      showCompanionToast(`${active.title || active.label} — Steed refreshed`);
+    } else {
+      if (active.secretId) {
+        const matched = WORLD_DISCOVERY_LANDMARKS.find((l) => l.id === active.secretId);
+        if (matched) unlockDiscovery(matched);
+      }
+      playChime(1.26);
+      showCompanionToast(`${active.title || active.label}: ${active.description || ''}`);
+    }
+  };
+
+  useExploreKeyboard(exploreMode, guideOpen || atlasOpen, exploreInputRef, () => {
     setMounted(true);
     setExploreMode(false);
   }, {
@@ -964,10 +1211,68 @@ export const PlanetScene: React.FC = () => {
     onCallHorse: handleCallHorse,
     onFeedHorse: handleFeedHorse,
     onGroomHorse: handleGroomHorse,
+    onInteract: handleWorldInteract,
   });
 
   const cfg = PLANET_REGIONS[region];
-  const paused = tabHidden || reducedMotion || guideOpen;
+  const paused = tabHidden || reducedMotion || guideOpen || atlasOpen;
+
+  useEffect(() => {
+    const win = window as unknown as {
+      __NYLARION_PLANET_ACTIONS__?: Record<string, (...args: unknown[]) => unknown>;
+    };
+    win.__NYLARION_PLANET_ACTIONS__ = {
+      placeOnFootAtCompound: (siteRaw: unknown, lxRaw: unknown, lzRaw: unknown, relYRaw = 0, yawDeg = 0) => {
+        const site = String(siteRaw) === 'keep' ? 'keep' : 'royal';
+        const lx = Number(lxRaw) || 0;
+        const lz = Number(lzRaw) || 0;
+        const relY = Number(relYRaw) || 0;
+        const entry = compoundsRef.current.find((c) => c.spec.site === site) ?? compoundsRef.current[0];
+        if (!entry) return false;
+        const d = new THREE.Vector3();
+        const wr = compoundLocalToSphere(lx, relY, lz, entry.basis, d);
+        const yaw = (Number(yawDeg) || 0) * (Math.PI / 180);
+        const fwd = entry.basis.axisX
+          .clone()
+          .multiplyScalar(Math.cos(yaw))
+          .addScaledVector(entry.basis.axisZ, Math.sin(yaw))
+          .normalize();
+        const stamp = ++spawnStampRef.current;
+        playerSpawnSeedRef.current = { dir: d.clone(), forwardTangent: fwd, stamp, worldRadius: wr };
+        playerStateRef.current.dir.copy(d);
+        playerStateRef.current.worldPos.copy(d).multiplyScalar(wr);
+        playerStateRef.current.forwardTangent.copy(fwd);
+        setExploreMode(true);
+        setOrbitGlobe(false);
+        setMounted(false);
+        return true;
+      },
+      placeOnFootAtGeo: (latDegRaw: unknown, lonDegRaw: unknown) => {
+        const lat = ((Number(latDegRaw) || 0) * Math.PI) / 180;
+        const lon = ((Number(lonDegRaw) || 0) * Math.PI) / 180;
+        const d = new THREE.Vector3(
+          Math.cos(lat) * Math.sin(lon),
+          Math.sin(lat),
+          Math.cos(lat) * Math.cos(lon)
+        ).normalize();
+        const s = samplePlanetSurface(d.x, d.y, d.z);
+        const ref = Math.abs(d.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+        const east = new THREE.Vector3().crossVectors(ref, d).normalize();
+        const stamp = ++spawnStampRef.current;
+        playerSpawnSeedRef.current = { dir: d.clone(), forwardTangent: east, stamp, worldRadius: null };
+        playerStateRef.current.dir.copy(d);
+        playerStateRef.current.worldPos.copy(d).multiplyScalar(s.radius);
+        playerStateRef.current.forwardTangent.copy(east);
+        setExploreMode(true);
+        setOrbitGlobe(false);
+        setMounted(false);
+        return true;
+      },
+    };
+    return () => {
+      delete win.__NYLARION_PLANET_ACTIONS__;
+    };
+  }, []);
 
   const enterExplore = () => {
     setGuidedTour(false);
@@ -1070,6 +1375,8 @@ export const PlanetScene: React.FC = () => {
             startLoading={assetReport.source !== 'loading'}
             paused={paused}
             macroObstacles={macroLayout.obstacles}
+            compoundsRef={compoundsRef}
+            gateStatesRef={gateStatesRef}
             spawnSeedRef={playerSpawnSeedRef}
             horseDirRef={horseDirStableRef}
             exploreInputRef={exploreInputRef}
@@ -1114,6 +1421,8 @@ export const PlanetScene: React.FC = () => {
             orbitGlobe={orbitGlobe}
             manualGait={manualGait}
             macroObstacles={macroLayout.obstacles}
+            compoundsRef={compoundsRef}
+            gateStatesRef={gateStatesRef}
             exploreInputRef={exploreInputRef}
             liveStateRef={liveStateRef}
             playerStateRef={playerStateRef}
@@ -1170,7 +1479,27 @@ export const PlanetScene: React.FC = () => {
             }}
             onHorseVoiceCue={playHorseVoiceCue}
             onCompanionEvent={showCompanionToast}
+            onHorseBlockedNarrow={() => {
+              showCompanionToast('Narrow threshold — Dismount [E] to enter on foot');
+            }}
             onAssetReady={setAssetReport}
+          />
+
+          <PlanetCastlesBundle
+            quality={quality}
+            startLoading={assetReport.source !== 'loading'}
+            orbitGlobe={orbitGlobe}
+            renderOriginRef={renderOriginRef}
+            camWorld64Ref={camWorld64Ref}
+            gateStatesRef={gateStatesRef}
+          />
+
+          <DiscoveryMonumentsLayer
+            quality={quality}
+            orbitGlobe={orbitGlobe}
+            discoveredIds={discoveredIds}
+            renderOriginRef={renderOriginRef}
+            camWorld64Ref={camWorld64Ref}
           />
 
           <PlanetCameraAndSunRig
@@ -1194,6 +1523,8 @@ export const PlanetScene: React.FC = () => {
             keyLightRef={keyLightRef}
             fillLightRef={fillLightRef}
             ambientLightRef={ambientLightRef}
+            gateStatesRef={gateStatesRef}
+            discoveredCountRef={discoveryDebugRef}
             hemiLightRef={hemiLightRef}
             fogRef={fogRef}
             envCtrlRef={envCtrlRef}
@@ -1330,22 +1661,36 @@ export const PlanetScene: React.FC = () => {
         followActive={companionHud.followActive}
         bondAffinity={companionHud.bondPct}
         companionMessage={companionToast}
-        interactPromptText={
-          mounted
+        interactPromptText={(() => {
+          void gateOpenVersion;
+          if (nearbyInteractable) {
+            if (nearbyInteractable.kind === 'gate' || nearbyInteractable.kind === 'door') {
+              return gateStatesRef.current[nearbyInteractable.id]
+                ? nearbyInteractable.closePrompt || `[R] Close ${nearbyInteractable.label}`
+                : nearbyInteractable.openPrompt || `[R] Open ${nearbyInteractable.label}`;
+            }
+            return nearbyInteractable.openPrompt || `[R] ${nearbyInteractable.label}`;
+          }
+          return mounted
             ? null
             : companionHud.nearHorse
               ? '[E] Mount Steed · [F] Feed Treat · [G] Groom'
               : !companionHud.followActive && companionHud.distanceM > 10
                 ? '[V] Whistle to Call Steed'
-                : null
-        }
+                : null;
+        })()}
+        worldInteractLabel={nearbyInteractable ? nearbyInteractable.label : null}
+        atlasBadgeLabel={`Atlas ${discoveredIds.length}/${WORLD_DISCOVERY_LANDMARKS.length}`}
+        onWorldInteract={handleWorldInteract}
+        onToggleAtlas={() => setAtlasOpen((v) => !v)}
         onMountToggle={handleMountToggle}
         onCallHorse={handleCallHorse}
         onFeedHorse={handleFeedHorse}
         onGroomHorse={handleGroomHorse}
-        resolveAreaName={() =>
-          PLANET_REGIONS[mounted ? liveStateRef.current.activeRegion : playerStateRef.current.activeRegion].name
-        }
+        resolveAreaName={() => {
+          const active = mounted ? liveStateRef.current : playerStateRef.current;
+          return active.roomName || PLANET_REGIONS[active.activeRegion].name;
+        }}
         resolveSubtitle={() => {
           const s = liveStateRef.current;
           const p = playerStateRef.current;
@@ -1424,6 +1769,15 @@ export const PlanetScene: React.FC = () => {
               >
                 <Play className="w-3.5 h-3.5" />
                 {guidedTour ? 'Pause Planet Tour' : 'Tour Continents'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setAtlasOpen(true)}
+                aria-label="Open World Atlas"
+                className="px-3.5 py-2 rounded-lg font-sub font-bold tracking-[0.14em] uppercase text-xs flex items-center gap-1.5 border bg-emerald-500/15 text-emerald-300 border-emerald-400/50 hover:bg-emerald-500/25 transition"
+              >
+                <Compass className="w-3.5 h-3.5" />
+                Atlas ({discoveredIds.length}/{WORLD_DISCOVERY_LANDMARKS.length})
               </button>
               <Link
                 to="/universe"
@@ -1554,6 +1908,45 @@ export const PlanetScene: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* Stage 6: Non-intrusive World Discovery Notification Banner */}
+      {discoveryBanner && (
+        <div
+          role="status"
+          data-testid="discovery-toast"
+          className="pointer-events-none fixed top-36 sm:top-40 right-4 sm:right-6 z-40 px-4 py-2.5 rounded-2xl ny-panel border border-gold/70 bg-midnight/92 backdrop-blur-md shadow-2xl text-right max-w-xs"
+        >
+          <span className="block font-sub text-[10px] font-bold tracking-[0.25em] uppercase text-gold">
+            {discoveryBanner.isSecret ? 'Hidden Secret Uncovered' : 'Landmark Charted'}
+          </span>
+          <span className="block font-display text-sm sm:text-base text-white mt-0.5">
+            {discoveryBanner.title}
+          </span>
+          <span className="block text-[11px] font-sub text-cyan-mist">
+            {discoveryBanner.subtitle}
+          </span>
+        </div>
+      )}
+
+      {/* Stage 6: Exploration Journal & World Atlas Modal */}
+      <WorldAtlasModal
+        open={atlasOpen}
+        onClose={() => setAtlasOpen(false)}
+        discoveredIds={discoveredIds}
+        activeRegion={mounted ? liveStateRef.current.activeRegion : playerStateRef.current.activeRegion}
+        travelerLatDeg={
+          +((Math.asin(Math.max(-1, Math.min(1, (mounted ? liveStateRef.current.dir : playerStateRef.current.dir).y))) * 180) / Math.PI).toFixed(2)
+        }
+        travelerLonDeg={
+          +((Math.atan2((mounted ? liveStateRef.current.dir : playerStateRef.current.dir).x, (mounted ? liveStateRef.current.dir : playerStateRef.current.dir).z) * 180) / Math.PI).toFixed(2)
+        }
+        onTravelToLandmark={(lm) => {
+          const actions = (window as unknown as {
+            __NYLARION_PLANET_ACTIONS__?: { placeOnFootAtGeo?: (lat: number, lon: number) => void };
+          }).__NYLARION_PLANET_ACTIONS__;
+          actions?.placeOnFootAtGeo?.(lm.latDeg, lm.lonDeg);
+        }}
+      />
 
       {/* Bottom 5-Continent Planetary Rail */}
       <div

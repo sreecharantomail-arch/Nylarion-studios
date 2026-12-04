@@ -80,6 +80,25 @@ export const AncientForgottenCastle: React.FC<Props> = ({ quality, paused = fals
       }
     }
 
+    // 4. Stage 5 Harmony: Crypt Descend Threshold Monument & Weathered Headstones (0 extra draw calls!)
+    mossPieces.push(
+      { geometry: new THREE.BoxGeometry(4.4, 0.35, 4.4), pos: [ac.x + 11.2, ac.y + 0.16, ac.z - 8.5] },
+      { geometry: new THREE.BoxGeometry(0.65, 2.8, 3.8), pos: [ac.x + 13.0, ac.y + 1.4, ac.z - 8.5] }
+    );
+    redBrickPieces.push(
+      { geometry: new THREE.BoxGeometry(0.65, 2.8, 3.8), pos: [ac.x + 9.4, ac.y + 1.4, ac.z - 8.5] },
+      { geometry: new THREE.BoxGeometry(4.3, 0.85, 3.8), pos: [ac.x + 11.2, ac.y + 3.0, ac.z - 8.5] }
+    );
+    for (const [gx, gz, tilt] of [
+      [-16.5, -13.0, 0.14], [-13.2, -14.2, -0.16], [-15.8, 12.6, 0.11],
+    ]) {
+      ashlarPieces.push({
+        geometry: new THREE.BoxGeometry(0.7, 1.25, 0.24),
+        pos: [ac.x + gx, ac.y + 0.52, ac.z + gz],
+        rot: [0, tilt, tilt * 0.6],
+      });
+    }
+
     return {
       moss: mergeStaticPieces(mossPieces),
       ashlar: mergeStaticPieces(ashlarPieces),

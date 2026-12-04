@@ -15,6 +15,12 @@ import {
   samplePlanetNormal,
   samplePlanetSurface,
 } from './planetMath';
+import type { CastleInteractable, CompoundLayoutSpec } from './planetCastleData';
+import {
+  type CompoundBasis,
+  type GateOpenStateMap,
+  resolveCompoundMovement,
+} from './planetCastlePhysics';
 
 export const EXPLORER_CHARACTER_URL = '/models/knight_explorer.glb';
 const PLAYER_HUMAN_WADE_MIN_HEIGHT = -0.65;
@@ -32,12 +38,19 @@ export interface SphericalPlayerLiveState {
   surfaceKind: HoofSurfaceType;
   slopeDeg: number;
   activeRegion: PlanetRegionId;
+  roomId: string | null;
+  roomName: string | null;
+  isInterior: boolean;
+  ceilingRelY: number | null;
+  compoundBaseRadius: number | null;
+  nearbyInteractable: CastleInteractable | null;
 }
 
 export interface PlayerSpawnSeed {
   dir: THREE.Vector3;
   forwardTangent: THREE.Vector3;
   stamp: number;
+  worldRadius?: number | null;
 }
 
 interface Props {
@@ -46,6 +59,8 @@ interface Props {
   startLoading: boolean;
   paused?: boolean;
   macroObstacles: PlanetObstacle[];
+  compoundsRef?: React.MutableRefObject<Array<{ basis: CompoundBasis; spec: CompoundLayoutSpec }>>;
+  gateStatesRef?: React.MutableRefObject<GateOpenStateMap>;
   spawnSeedRef: React.MutableRefObject<PlayerSpawnSeed | null>;
   horseDirRef: React.MutableRefObject<THREE.Vector3>;
   exploreInputRef: React.MutableRefObject<ExploreControlInput>;
@@ -85,6 +100,8 @@ export const SphericalPlayerRig: React.FC<Props> = ({
   startLoading,
   paused = false,
   macroObstacles,
+  compoundsRef,
+  gateStatesRef,
   spawnSeedRef,
   horseDirRef,
   exploreInputRef,
@@ -115,6 +132,7 @@ export const SphericalPlayerRig: React.FC<Props> = ({
   const prevInteractSeqRef = useRef(interactSeq);
   const lastSpawnStampRef = useRef(0);
   const stepTimerRef = useRef(0);
+  const compoundFloorRadiusRef = useRef<number | null>(null);
   const obsCacheRef = useRef<{ dir: THREE.Vector3; obs: PlanetObstacle[] }>({
     dir: new THREE.Vector3(),
     obs: [],
@@ -238,6 +256,7 @@ export const SphericalPlayerRig: React.FC<Props> = ({
       airOffsetRef.current = 0;
       vyRef.current = 0;
       interactTimerRef.current = 0;
+      compoundFloorRadiusRef.current = seed.worldRadius ?? null;
     }
 
     if (!active || orbitGlobe) {
@@ -329,29 +348,53 @@ export const SphericalPlayerRig: React.FC<Props> = ({
       samplePlanetNormal(_pNext.x, _pNext.y, _pNext.z, _pSlope);
       _pMoveDir.copy(fwd).multiplyScalar(speedRef.current >= 0 ? 1 : -1);
 
-      if (nextSurf.height < PLAYER_HUMAN_WADE_MIN_HEIGHT) {
-        // Gentle coastal turn slide preventing underwater submergence
-        fwd.applyAxisAngle(dir, (turnIn >= 0 ? 1 : -1) * 0.25 * subDt * 12).normalize();
-        speedRef.current *= 0.45;
-      } else if (
-        isSustainedSphericalCliff(dir, _pMoveDir, curSurf.height, _pNext, _pSlope, PLAYER_CLIFF_MAX_DEG, 1.05)
-      ) {
-        _pSlide.crossVectors(dir, _pSlope);
-        if (_pSlide.lengthSq() > 1e-6) {
-          _pSlide.normalize();
-          if (_pSlide.dot(_pMoveDir) < 0) _pSlide.negate();
-          const slideAng = (Math.abs(speedRef.current) * 0.45 * subDt) / Math.max(100, curSurf.radius);
-          _pNext.copy(dir).addScaledVector(_pSlide, slideAng).normalize();
-          const ss = samplePlanetSurface(_pNext.x, _pNext.y, _pNext.z);
-          if (ss.height >= PLAYER_HUMAN_WADE_MIN_HEIGHT) {
-            dir.copy(_pNext);
-            fwd.addScaledVector(dir, -fwd.dot(dir)).normalize();
-          }
-        }
-        speedRef.current *= 0.72;
-      } else {
+      const comps = compoundsRef?.current ?? [];
+      const curCompRad = compoundFloorRadiusRef.current ?? curSurf.radius;
+      const stepCompRes = comps.length > 0
+        ? resolveCompoundMovement({
+            dir: _pNext,
+            currentWorldRadius: curCompRad,
+            actorRadiusM: 0.42,
+            isHorse: false,
+            compounds: comps,
+            gateStates: gateStatesRef?.current ?? {},
+          })
+        : null;
+
+      if (stepCompRes?.collided) {
+        speedRef.current *= 0.65;
+      }
+
+      if (stepCompRes?.overrideWorldRadius !== null && stepCompRes?.overrideWorldRadius !== undefined) {
+        compoundFloorRadiusRef.current = stepCompRes.overrideWorldRadius;
         dir.copy(_pNext);
         fwd.addScaledVector(dir, -fwd.dot(dir)).normalize();
+      } else {
+        compoundFloorRadiusRef.current = null;
+        if (nextSurf.height < PLAYER_HUMAN_WADE_MIN_HEIGHT) {
+          // Gentle coastal turn slide preventing underwater submergence
+          fwd.applyAxisAngle(dir, (turnIn >= 0 ? 1 : -1) * 0.25 * subDt * 12).normalize();
+          speedRef.current *= 0.45;
+        } else if (
+          isSustainedSphericalCliff(dir, _pMoveDir, curSurf.height, _pNext, _pSlope, PLAYER_CLIFF_MAX_DEG, 1.05)
+        ) {
+          _pSlide.crossVectors(dir, _pSlope);
+          if (_pSlide.lengthSq() > 1e-6) {
+            _pSlide.normalize();
+            if (_pSlide.dot(_pMoveDir) < 0) _pSlide.negate();
+            const slideAng = (Math.abs(speedRef.current) * 0.45 * subDt) / Math.max(100, curSurf.radius);
+            _pNext.copy(dir).addScaledVector(_pSlide, slideAng).normalize();
+            const ss = samplePlanetSurface(_pNext.x, _pNext.y, _pNext.z);
+            if (ss.height >= PLAYER_HUMAN_WADE_MIN_HEIGHT) {
+              dir.copy(_pNext);
+              fwd.addScaledVector(dir, -fwd.dot(dir)).normalize();
+            }
+          }
+          speedRef.current *= 0.72;
+        } else {
+          dir.copy(_pNext);
+          fwd.addScaledVector(dir, -fwd.dot(dir)).normalize();
+        }
       }
     }
 
@@ -383,7 +426,23 @@ export const SphericalPlayerRig: React.FC<Props> = ({
 
     const finalSurf = samplePlanetSurface(dir.x, dir.y, dir.z);
     samplePlanetNormal(dir.x, dir.y, dir.z, _pSlope);
-    _pTargetPos64.copy(dir).multiplyScalar(finalSurf.radius + airOffsetRef.current);
+
+    const compsFinal = compoundsRef?.current ?? [];
+    const curCompRadFinal = compoundFloorRadiusRef.current ?? finalSurf.radius;
+    const compFinal = compsFinal.length > 0
+      ? resolveCompoundMovement({
+          dir,
+          currentWorldRadius: curCompRadFinal,
+          actorRadiusM: 0.42,
+          isHorse: false,
+          compounds: compsFinal,
+          gateStates: gateStatesRef?.current ?? {},
+        })
+      : null;
+
+    const effectiveRadius = compFinal?.overrideWorldRadius ?? finalSurf.radius;
+    compoundFloorRadiusRef.current = compFinal?.overrideWorldRadius ?? null;
+    _pTargetPos64.copy(dir).multiplyScalar(effectiveRadius + airOffsetRef.current);
 
     // Mounted FIRST in Canvas: update global shared Float64 render origin to player's exact feet!
     renderOriginRef.current.copy(_pTargetPos64);
@@ -398,9 +457,22 @@ export const SphericalPlayerRig: React.FC<Props> = ({
     _pQuat.setFromRotationMatrix(_pMat);
     group.quaternion.slerp(_pQuat, Math.min(1, frameDt * 14));
 
-    const surfKind = classifyPlayerSurface(dir);
+    const surfKind =
+      compFinal?.roomId && compFinal.roomId !== 'royal_gardens'
+        ? 'stone'
+        : classifyPlayerSurface(dir);
     const slopeDeg =
       (Math.acos(THREE.MathUtils.clamp(dir.dot(_pSlope), -1, 1)) * 180) / Math.PI;
+
+    let matchedBaseRadius: number | null = null;
+    if (compFinal?.roomId) {
+      for (const c of compsFinal) {
+        if (dir.distanceTo(c.basis.anchorDir) < 140 / PLANET_SEA_RADIUS) {
+          matchedBaseRadius = c.basis.baseRadius;
+          break;
+        }
+      }
+    }
 
     const live = liveStateRef.current;
     live.dir.copy(dir);
@@ -412,6 +484,12 @@ export const SphericalPlayerRig: React.FC<Props> = ({
     live.surfaceKind = surfKind;
     live.slopeDeg = +slopeDeg.toFixed(1);
     live.activeRegion = getPlanetRegionAtDir(dir);
+    live.roomId = compFinal?.roomId ?? null;
+    live.roomName = compFinal?.roomName ?? null;
+    live.isInterior = compFinal?.isInterior ?? false;
+    live.ceilingRelY = compFinal?.ceilingRelY ?? null;
+    live.compoundBaseRadius = matchedBaseRadius;
+    live.nearbyInteractable = compFinal?.nearbyInteractable ?? null;
 
     if (onPlayerStep && airOffsetRef.current <= 0.04 && absSpeed > 0.35) {
       const cadence = (gait === 'Run' ? 0.34 : 0.5) / Math.max(0.7, Math.abs(clipScale));
