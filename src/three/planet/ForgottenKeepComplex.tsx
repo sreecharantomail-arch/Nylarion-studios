@@ -293,12 +293,28 @@ export const ForgottenKeepComplex: React.FC<ForgottenKeepComplexProps> = ({
     // =========================================================================
     // 1. RUINED APPROACH BRIDGE, GRAVEYARD & GUARD OUTPOSTS
     // =========================================================================
-    for (let sx = -58; sx <= -24; sx += 5.5) {
+    for (let sx = -58; sx <= -36; sx += 5.5) {
       const sy = gY(sx, 0);
       addBox(moss, 5.6, 0.75, 6.4, sx, sy - 0.2, 0);
       const broke = Math.abs(sx) % 11 < 4;
       addBox(redBrick, 5.0, broke ? 0.45 : 1.05, 0.55, sx, sy + 0.3, -3.1);
       addBox(redBrick, 5.0, !broke ? 0.42 : 1.05, 0.55, sx, sy + 0.3, 3.1);
+    }
+    // Sloped weathered causeway rising cleanly from approach terrain (-1.98m) to Gatehouse threshold (0.0m)
+    for (let i = 0; i < 10; i++) {
+      const t = (i + 0.5) / 10;
+      const rx = -33.0 + t * 10.6;
+      const ry = -1.98 * (1 - t);
+      addBox(moss, 1.35, 0.9, 6.8, rx, ry - 0.45, 0);
+      addBox(redBrick, 1.35, 0.52, 0.52, rx, ry + 0.25, -3.2);
+      addBox(redBrick, 1.35, 0.52, 0.52, rx, ry + 0.25, 3.2);
+    }
+    // South Bastion Breach Steps climbing cleanly from terrain into Bailey
+    for (let i = 0; i < 6; i++) {
+      const t = (i + 0.5) / 6;
+      const rz = 26.2 - t * 4.8;
+      const ry = -1.98 * (1 - t);
+      addBox(moss, 5.8, 0.85, 1.0, -5.25, ry - 0.42, rz);
     }
     // Weathered Graveyard Headstones & Moss Vaults (`LX=-38..-24, LZ=-28..-12`)
     for (const [gx, gz, tilt] of [
@@ -349,7 +365,7 @@ export const ForgottenKeepComplex: React.FC<ForgottenKeepComplexProps> = ({
     }
 
     // Courtyard Ruined Paving + Weathered Statue Plinths (`LX=-10, LZ=±7`)
-    addBox(moss, 30.2, 0.45, 43.2, -6.5, -0.22, 0);
+    addBox(moss, 31.4, 0.45, 43.2, -7.1, -0.22, 0);
     addBox(redBrick, 25.0, 0.08, 4.6, -6.8, 0.03, 0);
     addBox(cryptSlate, 1.9, 0.85, 1.9, -10.0, 0.42, -7.0);
     addBox(cryptSlate, 1.9, 0.85, 1.9, -10.0, 0.42, 7.0);

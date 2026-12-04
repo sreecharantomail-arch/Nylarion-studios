@@ -275,6 +275,27 @@ try {
   });
   await page.keyboard.up('KeyW');
 
+  // Verify Forgotten Keep approach ramp + raised portcullis transition seamlessly onto ~68m keep_courtyard
+  await page.evaluate(() => window.__NYLARION_PLANET_ACTIONS__.placeOnFootAtCompound('keep', -26.0, 0.0, -0.7, 0));
+  await page.waitForFunction(() => window.__NYLARION_PLANET_DEBUG__?.nearbyInteractableId === 'gate_keep_outer', null, {
+    polling: 100,
+    timeout: 15000,
+  });
+  await page.keyboard.press('KeyR');
+  await page.waitForFunction(() => Boolean(window.__NYLARION_PLANET_DEBUG__?.gateStates?.gate_keep_outer), null, {
+    polling: 100,
+    timeout: 12000,
+  });
+  await page.keyboard.down('KeyW');
+  await page.waitForFunction(
+    () =>
+      window.__NYLARION_PLANET_DEBUG__?.roomId === 'keep_courtyard' &&
+      (window.__NYLARION_PLANET_DEBUG__?.elevationM || 0) >= 67.5,
+    null,
+    { polling: 120, timeout: 35000 }
+  );
+  await page.keyboard.up('KeyW');
+
   await page.evaluate(() => window.__NYLARION_PLANET_ACTIONS__.placeOnFootAtCompound('keep', 24.0, -2.0, -5.2, 180));
   await page.waitForFunction(
     () =>

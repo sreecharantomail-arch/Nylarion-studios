@@ -675,7 +675,11 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
       )}
 
       {/* Bottom Chapter Rail */}
-      <div className="absolute bottom-4 inset-x-0 z-10 px-4 sm:px-6">
+      <div
+        className={`absolute bottom-4 inset-x-0 z-10 px-4 sm:px-6 ${
+          exploreMode ? 'hidden lg:block [@media(max-height:500px)]:hidden' : ''
+        }`}
+      >
         <div className="max-w-7xl mx-auto ny-panel rounded-2xl p-2 sm:p-2.5 backdrop-blur-md grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 sm:gap-2">
           {([1, 2, 3, 4, 5, 6, 7] as ChapterId[]).map((id) => {
             const c = CHAPTERS[id];

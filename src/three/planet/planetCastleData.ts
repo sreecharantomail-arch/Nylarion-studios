@@ -109,7 +109,7 @@ export const ROYAL_CITADEL_SPEC: CompoundLayoutSpec = (() => {
       id: 'royal_courtyard',
       name: 'Royal Marble Courtyard',
       site: 'royal',
-      minX: -21.5,
+      minX: -22.5,
       maxX: 8.5,
       minZ: -21.5,
       maxZ: 21.5,
@@ -693,7 +693,7 @@ export const FORGOTTEN_KEEP_SPEC: CompoundLayoutSpec = (() => {
       id: 'keep_courtyard',
       name: 'Mist Keep Shattered Bailey',
       site: 'keep',
-      minX: -21.5,
+      minX: -22.5,
       maxX: 8.5,
       minZ: -21.5,
       maxZ: 21.5,
@@ -873,6 +873,42 @@ export const FORGOTTEN_KEEP_SPEC: CompoundLayoutSpec = (() => {
   ];
 
   const stairs: CastleStairRamp[] = [
+    // Weathered Stone Causeway Ramp rising cleanly from natural ground (-1.98m) to West Portcullis (0.0m)
+    {
+      id: 'keep_approach_ramp',
+      name: 'Mist Keep Approach Bridge',
+      site: 'keep',
+      minX: -33.2,
+      maxX: -22.2,
+      minZ: -3.6,
+      maxZ: 3.6,
+      axis: 'x',
+      startCoord: -33.2,
+      endCoord: -22.2,
+      startY: -1.98,
+      endY: 0.0,
+      ceilingY: null,
+      isInterior: false,
+      horseAllowed: true,
+    },
+    // South Curtain Breach Ramp climbing cleanly into Mist Keep Bailey
+    {
+      id: 'keep_south_breach_ramp',
+      name: 'South Bastion Breach Steps',
+      site: 'keep',
+      minX: -8.5,
+      maxX: -2.0,
+      minZ: 21.0,
+      maxZ: 26.6,
+      axis: 'z',
+      startCoord: 26.6,
+      endCoord: 21.0,
+      startY: -1.98,
+      endY: 0.0,
+      ceilingY: null,
+      isInterior: false,
+      horseAllowed: true,
+    },
     // Bailey Marble/Moss Steps into Abandoned Grand Hall
     {
       id: 'keep_entry_steps',
