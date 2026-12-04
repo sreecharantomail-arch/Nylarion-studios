@@ -621,11 +621,13 @@ export const PlanetPropInstances: React.FC<Props> = ({
         await new Promise((r) => setTimeout(r, 35));
       }
       const pendingRest = loadOrder.rest.filter((k) => !loadedRef.current[k]);
+      await new Promise((r) => setTimeout(r, 1400));
       for (let i = 0; i < pendingRest.length; i++) {
         if (cancelled) break;
-        await waitIdle(140);
+        await waitIdle(420);
         if (cancelled) break;
         await loadBatch([pendingRest[i]]);
+        await new Promise((r) => setTimeout(r, 180));
       }
     })();
 

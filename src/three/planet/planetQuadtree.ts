@@ -23,6 +23,10 @@ interface ActiveLeaf {
   priority: number;
 }
 
+const _qCamDir = new THREE.Vector3();
+const _qCDirTmp = new THREE.Vector3();
+const _qSeaTmp = new THREE.Vector3();
+
 /**
  * Best-first visible cube-sphere quadtree evaluator centered around camWorld64.
  * Seeds complete horizon-visible minLevel base tiles first (preventing holes on any
@@ -39,7 +43,7 @@ export function evaluateQuadtreeLeaves(params: {
 }): QuadtreeNodeSpec[] {
   const { camWorld64, orbitGlobe, minLevel, maxLevel, splitMultiplier, maxLeaves, skipSubtree } = params;
   const camDistFromCore = Math.max(PLANET_SEA_RADIUS + 1.0, camWorld64.length());
-  const camDir = camWorld64.clone().divideScalar(camDistFromCore);
+  _qCamDir.copy(camWorld64).divideScalar(camDistFromCore);
   // Generous horizon arc (+0.34 rad) accounts for 850m mountain peaks and cube-corner distortion
   const horizonAng = Math.acos(Math.min(1, PLANET_SEA_RADIUS / camDistFromCore)) + 0.34;
   const effectiveMinLevel = Math.max(1, Math.min(2, minLevel));
@@ -52,22 +56,22 @@ export function evaluateQuadtreeLeaves(params: {
     const v0 = -1 + iy * 2 * scale;
     const v1 = v0 + 2 * scale;
     const [dx, dy, dz] = cubeFaceUvToSphereDir(face, 0.5 * (u0 + u1), 0.5 * (v0 + v1));
-    const cDir = new THREE.Vector3(dx, dy, dz);
+    _qCDirTmp.set(dx, dy, dz);
 
     const spanMeters = (PLANET_SEA_RADIUS * Math.PI * 0.5) * scale;
     const halfDiagAng = (spanMeters * 0.92) / PLANET_SEA_RADIUS;
 
-    const angToCam = Math.acos(Math.max(-1, Math.min(1, cDir.dot(camDir))));
+    const angToCam = Math.acos(Math.max(-1, Math.min(1, _qCDirTmp.dot(_qCamDir))));
     if (angToCam - halfDiagAng > horizonAng) {
       return null;
     }
 
-    if (skipSubtree && skipSubtree(face, level, u0, u1, v0, v1, cDir)) {
+    if (skipSubtree && skipSubtree(face, level, u0, u1, v0, v1, _qCDirTmp)) {
       return null;
     }
 
-    const tileCenterSea = cDir.clone().multiplyScalar(PLANET_SEA_RADIUS);
-    const distToCam = Math.max(1.0, camWorld64.distanceTo(tileCenterSea) - spanMeters * 0.55);
+    _qSeaTmp.copy(_qCDirTmp).multiplyScalar(PLANET_SEA_RADIUS);
+    const distToCam = Math.max(1.0, camWorld64.distanceTo(_qSeaTmp) - spanMeters * 0.55);
 
     const canSplit =
       level < effectiveMaxLevel &&
@@ -86,8 +90,8 @@ export function evaluateQuadtreeLeaves(params: {
         u1,
         v0,
         v1,
-        centerDir: cDir,
-        tileCenterSea,
+        centerDir: _qCDirTmp.clone(),
+        tileCenterSea: _qSeaTmp.clone(),
         spanMeters,
         boundingRadiusMeters: spanMeters * 0.92 + 950,
       },

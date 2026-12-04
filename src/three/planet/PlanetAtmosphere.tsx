@@ -409,7 +409,13 @@ export const PlanetAtmosphere: React.FC<Props> = ({
     if (flakeMesh) {
       const isSnow = snow > 0.04;
       const isNightForest = activeRegion === 'forest-royal' && env.dayFactor < 0.35;
-      const showFlakes = isSnow || sand > 0.04 || env.fogIntensity > 0.1 || activeRegion === 'forest-royal' || activeRegion === 'sapphire-ocean';
+      const allowClearMotes = quality === 'high' || quality === 'ultra';
+      const showFlakes =
+        isSnow ||
+        sand > 0.04 ||
+        env.fogIntensity > 0.1 ||
+        isNightForest ||
+        (allowClearMotes && (activeRegion === 'forest-royal' || activeRegion === 'sapphire-ocean'));
       flakeMesh.visible = showFlakes;
       if (showFlakes) {
         if (isSnow) {
@@ -469,13 +475,13 @@ export const PlanetAtmosphere: React.FC<Props> = ({
 
   return (
     <group name="SphericalPlanetAtmosphere">
-      <mesh ref={skyDomeRef} material={spaceMat} frustumCulled={false}>
+      <mesh ref={skyDomeRef} material={spaceMat} renderOrder={1} frustumCulled={false}>
         <sphereGeometry args={[1, 28, 18]} />
       </mesh>
 
       <group ref={coreGroupRef}>
         {/* Rayleigh horizon scatter halo calibrated to 10,000 m sphere */}
-        <mesh material={atmoMat} frustumCulled={false}>
+        <mesh material={atmoMat} renderOrder={1} frustumCulled={false}>
           <sphereGeometry args={[PLANET_SEA_RADIUS + 1450.0, 42, 28]} />
         </mesh>
       </group>
@@ -497,6 +503,7 @@ export const PlanetAtmosphere: React.FC<Props> = ({
         ref={streakLinesRef}
         geometry={streakGeo}
         material={streakMat}
+        renderOrder={3}
         visible={false}
         frustumCulled={false}
       />
@@ -504,6 +511,7 @@ export const PlanetAtmosphere: React.FC<Props> = ({
         ref={flakePointsRef}
         geometry={flakeGeo}
         material={flakeMat}
+        renderOrder={3}
         visible={false}
         frustumCulled={false}
       />

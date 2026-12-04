@@ -75,14 +75,19 @@ const _nextDir = new THREE.Vector3();
 const _toGoal = new THREE.Vector3();
 const _away = new THREE.Vector3();
 const _push = new THREE.Vector3();
+const _orbitGoal = new THREE.Vector3();
 
-function tangentPoint(origin: THREE.Vector3, eastMeters: number, northMeters: number): THREE.Vector3 {
+function tangentPointInto(origin: THREE.Vector3, eastMeters: number, northMeters: number, out: THREE.Vector3): THREE.Vector3 {
   computeSphericalBasis(origin, _east, _north, _up);
-  return origin
-    .clone()
+  return out
+    .copy(origin)
     .addScaledVector(_east, eastMeters / PLANET_SEA_RADIUS)
     .addScaledVector(_north, northMeters / PLANET_SEA_RADIUS)
     .normalize();
+}
+
+function tangentPoint(origin: THREE.Vector3, eastMeters: number, northMeters: number): THREE.Vector3 {
+  return tangentPointInto(origin, eastMeters, northMeters, new THREE.Vector3());
 }
 
 function regionForwardPoint(regionId: PlanetRegionId, forwardMeters: number, rightMeters: number): THREE.Vector3 {
@@ -551,7 +556,6 @@ export class SphericalWildlifeSimulation {
       if (agent.forwardTangent.lengthSq() < 1e-6) agent.forwardTangent.copy(_north);
       agent.forwardTangent.normalize();
 
-      const surf = samplePlanetSurface(agent.dir.x, agent.dir.y, agent.dir.z);
       agent.stateTimer -= dt;
 
       // === FLYING BIRDS & INSECTS ===
@@ -612,7 +616,7 @@ export class SphericalWildlifeSimulation {
 
           const orbitRadius = spec.locomotion === 'insect' ? 4.5 : spec.id === 'mountain_eagle' || spec.id === 'desert_hawk' ? 28.0 : 18.0;
           const ang = this.elapsed * (spec.locomotion === 'insect' ? 1.25 : 0.38) + agent.phase;
-          const desiredGoal = tangentPoint(agent.homeDir, Math.cos(ang) * orbitRadius, Math.sin(ang) * orbitRadius);
+          const desiredGoal = tangentPointInto(agent.homeDir, Math.cos(ang) * orbitRadius, Math.sin(ang) * orbitRadius, _orbitGoal);
 
           if (dHorse < spec.fleeDistM) {
             _toGoal.copy(agent.dir).sub(horseDir);
@@ -652,7 +656,7 @@ export class SphericalWildlifeSimulation {
       if (spec.locomotion === 'swim' || spec.locomotion === 'breach') {
         const ang = this.elapsed * (spec.id === 'ocean_whale' ? 0.14 : 0.36) + agent.phase;
         const swimRadius = spec.id === 'ocean_whale' ? 34 : 18;
-        const goal = tangentPoint(agent.homeDir, Math.cos(ang) * swimRadius, Math.sin(ang) * swimRadius);
+        const goal = tangentPointInto(agent.homeDir, Math.cos(ang) * swimRadius, Math.sin(ang) * swimRadius, _orbitGoal);
         _toGoal.copy(goal).sub(agent.dir);
         _toGoal.addScaledVector(_up, -_toGoal.dot(_up));
         if (_toGoal.lengthSq() > 1e-6) {
@@ -767,8 +771,11 @@ export class SphericalWildlifeSimulation {
         agent.speed = THREE.MathUtils.lerp(agent.speed, 0, Math.min(1, dt * 6));
       }
 
+      let resolvedRadius = 0;
+      let hasNorm = false;
+
       if (agent.speed > 0.04) {
-        const stepAng = (agent.speed * dt) / Math.max(100, surf.radius);
+        const stepAng = (agent.speed * dt) / PLANET_SEA_RADIUS;
         _nextDir.copy(agent.dir).addScaledVector(agent.forwardTangent, stepAng).normalize();
 
         // Obstacle avoidance (trees, rocks, castle walls)
@@ -806,6 +813,8 @@ export class SphericalWildlifeSimulation {
             _norm.dot(_nextDir) >= minSlopeCos
           ) {
             agent.dir.copy(_nextDir);
+            resolvedRadius = nextSurf.radius;
+            hasNorm = true;
           } else {
             // Turn cleanly parallel along coastline / cliff edge
             agent.forwardTangent.applyAxisAngle(_up, 1.45).normalize();
@@ -814,10 +823,17 @@ export class SphericalWildlifeSimulation {
         }
       }
 
-      const finalSurf = samplePlanetSurface(agent.dir.x, agent.dir.y, agent.dir.z);
-      samplePlanetNormal(agent.dir.x, agent.dir.y, agent.dir.z, _norm);
+      if (resolvedRadius === 0) {
+        if (agent.worldPos.lengthSq() > 100 && dHorse > 35 && agent.speed < 0.04) {
+          continue;
+        }
+        resolvedRadius = samplePlanetSurface(agent.dir.x, agent.dir.y, agent.dir.z).radius;
+      }
+      if (!hasNorm) {
+        samplePlanetNormal(agent.dir.x, agent.dir.y, agent.dir.z, _norm);
+      }
       agent.surfaceNormal.copy(agent.dir).lerp(_norm, 0.72).normalize();
-      agent.worldPos.copy(agent.dir).multiplyScalar(finalSurf.radius);
+      agent.worldPos.copy(agent.dir).multiplyScalar(resolvedRadius);
       agent.altitudeOffset = 0;
     }
 

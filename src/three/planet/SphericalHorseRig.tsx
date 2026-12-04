@@ -1019,8 +1019,6 @@ export const SphericalHorseRig: React.FC<Props> = ({
   return (
     <group ref={groupRef} scale={1.05}>
       {loadedScene && <primitive object={loadedScene} />}
-      <pointLight position={[0, 2.2, 1.0]} color="#ffdf9e" intensity={1.05} distance={6.5} decay={2} />
-      <pointLight position={[0, 1.5, -0.8]} color="#7ab8ff" intensity={0.45} distance={5.0} decay={2} />
     </group>
   );
 };

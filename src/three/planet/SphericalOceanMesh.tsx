@@ -194,6 +194,7 @@ function buildQuadtreeOceanTileGeometry(node: QuadtreeNodeSpec, seg: number): Bu
   geo.setAttribute('aWaterDepth', new THREE.BufferAttribute(depthArr, 1));
   geo.setIndex(new THREE.BufferAttribute(getOceanIndexTemplate(seg), 1));
   geo.computeBoundingSphere();
+  if (geo.boundingSphere) geo.boundingSphere.radius += 120;
 
   return {
     key: node.key,
@@ -265,6 +266,8 @@ export const SphericalOceanMesh: React.FC<Props> = ({
   const keySigRef = useRef('');
   const evalTimerRef = useRef(0.2);
   const lastEvalCamRef = useRef(new THREE.Vector3(0, 0, 0));
+  const lastPosOriginRef = useRef(new THREE.Vector3(Infinity, Infinity, Infinity));
+  const lastPosTilesRef = useRef<BuiltOceanTile[] | null>(null);
 
   useEffect(() => {
     if (builtSegRef.current !== prof.oceanSeg) {
@@ -302,9 +305,10 @@ export const SphericalOceanMesh: React.FC<Props> = ({
     evalTimerRef.current += dt;
     const cam64 = camWorld64Ref.current;
     const origin = renderOriginRef.current;
-    const movedLarge = cam64.distanceToSquared(lastEvalCamRef.current) > 250 * 250;
+    const camDistSq = cam64.distanceToSquared(lastEvalCamRef.current);
+    const movedLarge = camDistSq > 250 * 250;
 
-    if (evalTimerRef.current >= 0.11 || activeTiles.length === 0 || movedLarge) {
+    if (activeTiles.length === 0 || movedLarge || (evalTimerRef.current >= 0.16 && camDistSq > 36)) {
       evalTimerRef.current = 0;
       lastEvalCamRef.current.copy(cam64);
       const seg = prof.oceanSeg;
@@ -372,14 +376,24 @@ export const SphericalOceanMesh: React.FC<Props> = ({
       }
     }
 
-    for (const tile of activeTiles) {
-      const m = meshRefs.current.get(tile.key);
-      if (m) {
-        m.position.set(
-          tile.tileCenterSea.x - origin.x,
-          tile.tileCenterSea.y - origin.y,
-          tile.tileCenterSea.z - origin.z
-        );
+    if (
+      lastPosTilesRef.current !== activeTiles ||
+      origin.distanceToSquared(lastPosOriginRef.current) > 1e-6
+    ) {
+      lastPosTilesRef.current = activeTiles;
+      lastPosOriginRef.current.copy(origin);
+      for (let i = 0; i < activeTiles.length; i++) {
+        const tile = activeTiles[i];
+        const m = meshRefs.current.get(tile.key);
+        if (m) {
+          m.position.set(
+            tile.tileCenterSea.x - origin.x,
+            tile.tileCenterSea.y - origin.y,
+            tile.tileCenterSea.z - origin.z
+          );
+          m.matrixAutoUpdate = false;
+          m.updateMatrix();
+        }
       }
     }
   });
@@ -396,7 +410,7 @@ export const SphericalOceanMesh: React.FC<Props> = ({
           geometry={tile.geometry}
           material={material}
           renderOrder={2}
-          frustumCulled={false}
+          frustumCulled={true}
         />
       ))}
     </group>

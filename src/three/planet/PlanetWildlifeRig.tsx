@@ -53,6 +53,7 @@ interface PreparedWildlifeTemplate {
 interface ActiveVisualAgent {
   uid: string;
   speciesId: WildlifeSpeciesId;
+  meshes: THREE.Mesh[];
   outer: THREE.Group;
   pivot: THREE.Group;
   model: THREE.Object3D;
@@ -82,6 +83,9 @@ const _targetQ = new THREE.Quaternion();
 const _bankQ = new THREE.Quaternion();
 const _tmpV = new THREE.Vector3();
 const _nearestWildDir = new THREE.Vector3();
+const _wFrustum = new THREE.Frustum();
+const _wProjScreen = new THREE.Matrix4();
+const _wSphere = new THREE.Sphere();
 
 function computeSkinnedBox(root: THREE.Object3D): THREE.Box3 {
   root.updateMatrixWorld(true);
@@ -214,6 +218,7 @@ export const PlanetWildlifeRig: React.FC<Props> = ({
   const audioCooldownRef = useRef(0);
   const summaryTimerRef = useRef(0.5);
   const clockRef = useRef(0);
+  const activeIdsRef = useRef<Set<string>>(new Set());
 
   // Lazy staggered CC0 GLB loader (prioritizes active biome creatures immediately!)
   useEffect(() => {
@@ -268,9 +273,10 @@ export const PlanetWildlifeRig: React.FC<Props> = ({
         await new Promise((r) => setTimeout(r, 40));
       }
       const pendingRest = rest.filter((k) => !templatesRef.current[k]);
+      await new Promise((r) => setTimeout(r, 1400));
       for (let i = 0; i < pendingRest.length; i++) {
         if (cancelled) break;
-        await new Promise((r) => setTimeout(r, 150));
+        await new Promise((r) => setTimeout(r, 260));
         if (cancelled) break;
         await loadBatch([pendingRest[i]]);
       }
@@ -315,8 +321,14 @@ export const PlanetWildlifeRig: React.FC<Props> = ({
     const cloned = cloneSkinnedScene(tpl.scene);
     const varMats = getVariantMaterials(tpl.scene, agent.spec, variantMatCacheRef.current);
     const budget = WILDLIFE_QUALITY_BUDGETS[quality];
-    const cast = budget.castShadow && agent.spec.locomotion !== 'insect' && agent.spec.locomotion !== 'swim';
+    const minShadowSize = quality === 'medium' ? 0.72 : 0.45;
+    const cast =
+      budget.castShadow &&
+      agent.spec.locomotion !== 'insect' &&
+      agent.spec.locomotion !== 'swim' &&
+      agent.spec.targetSizeM >= minShadowSize;
     const recv = quality !== 'low';
+    const meshes: THREE.Mesh[] = [];
 
     cloned.traverse((obj) => {
       const m = obj as THREE.Mesh;
@@ -324,6 +336,7 @@ export const PlanetWildlifeRig: React.FC<Props> = ({
       m.castShadow = cast;
       m.receiveShadow = recv;
       m.frustumCulled = false;
+      meshes.push(m);
       if (Array.isArray(m.material)) {
         m.material = m.material.map((om) => varMats.get(om.uuid) || om);
       } else if (m.material) {
@@ -359,6 +372,7 @@ export const PlanetWildlifeRig: React.FC<Props> = ({
     return {
       uid: agent.uid,
       speciesId: agent.speciesId,
+      meshes,
       outer,
       pivot,
       model: cloned,
@@ -371,7 +385,7 @@ export const PlanetWildlifeRig: React.FC<Props> = ({
     };
   };
 
-  useFrame((_, rawDelta) => {
+  useFrame((state, rawDelta) => {
     const root = rootRef.current;
     if (!root) return;
 
@@ -431,12 +445,18 @@ export const PlanetWildlifeRig: React.FC<Props> = ({
       onWildlifeAudioCue(simOut.alertedCall || 'bird', Boolean(simOut.wingFlap));
     }
 
-    // Reconcile active agents with pooled Three.js skeleton visuals & report nearest animal to horse for idle awareness
-    const activeIds = new Set<string>();
+    // Reconcile active agents with pooled Three.js skeleton visuals, frustum cull, and report nearest wildlife to horse
+    const activeIds = activeIdsRef.current;
+    activeIds.clear();
     const envBudget = WILDLIFE_QUALITY_BUDGETS[quality];
+    const minShadowSize = quality === 'medium' ? 0.72 : 0.45;
     const allowCast = envBudget.castShadow;
     let bestWildChord = 28 / PLANET_SEA_RADIUS;
     let foundNearestWild = false;
+
+    state.camera.updateMatrixWorld();
+    _wProjScreen.multiplyMatrices(state.camera.projectionMatrix, state.camera.matrixWorldInverse);
+    _wFrustum.setFromProjectionMatrix(_wProjScreen);
 
     for (const agent of simRef.current.getAgents()) {
       activeIds.add(agent.uid);
@@ -456,19 +476,37 @@ export const PlanetWildlifeRig: React.FC<Props> = ({
         if (vis.outer.parent !== root) root.add(vis.outer);
       }
 
-      // Position relative to Float64 floating origin
-      vis.outer.position.set(
-        agent.worldPos.x - origin.x,
-        agent.worldPos.y - origin.y,
-        agent.worldPos.z - origin.z
-      );
+      const relX = agent.worldPos.x - origin.x;
+      const relY = agent.worldPos.y - origin.y;
+      const relZ = agent.worldPos.z - origin.z;
+      const dSq = relX * relX + relY * relY + relZ * relZ;
 
-      // Update shadow flag lazily if quality changed
-      const wantShadow = allowCast && agent.spec.locomotion !== 'insect' && agent.spec.locomotion !== 'swim';
-      if (vis.model.children[0] && (vis.model.children[0] as THREE.Mesh).isMesh) {
-        // Handled cleanly at pool acquisition
+      _wSphere.center.set(relX, relY, relZ);
+      _wSphere.radius = Math.max(2.6, agent.spec.targetSizeM * 2.5);
+      const inFrustum = dSq <= 10 * 10 || _wFrustum.intersectsSphere(_wSphere);
+
+      if (!inFrustum) {
+        vis.outer.visible = false;
+        vis.lodAccum += dt;
+        continue;
       }
-      void wantShadow;
+      vis.outer.visible = true;
+
+      // Position relative to Float64 floating origin
+      vis.outer.position.set(relX, relY, relZ);
+
+      // Update shadow flag cleanly (close large creatures only)
+      const wantShadow =
+        allowCast &&
+        dSq <= 42 * 42 &&
+        agent.spec.locomotion !== 'insect' &&
+        agent.spec.locomotion !== 'swim' &&
+        agent.spec.targetSizeM >= minShadowSize;
+      for (let mi = 0; mi < vis.meshes.length; mi++) {
+        if (vis.meshes[mi].castShadow !== wantShadow) {
+          vis.meshes[mi].castShadow = wantShadow;
+        }
+      }
 
       // Orient tangent basis to sphere curvature & slope
       _by.copy(agent.surfaceNormal).normalize();
@@ -485,7 +523,7 @@ export const PlanetWildlifeRig: React.FC<Props> = ({
       }
       vis.outer.quaternion.slerp(_targetQ, Math.min(1, dt * 10));
 
-      // Animation update (LOD-throttled cleanly beyond 48 m)
+      // Animation update (clean distance LOD throttling beyond 38 m / 75 m)
       if (vis.mixer) {
         const nextClip = resolveDesiredClipName(vis.actions, agent);
         if (nextClip && nextClip.name !== vis.currentClipName) {
@@ -499,10 +537,16 @@ export const PlanetWildlifeRig: React.FC<Props> = ({
         } else if (nextClip && vis.actions[nextClip.name]) {
           vis.actions[nextClip.name].timeScale = nextClip.scale;
         }
-        vis.lodAccum += dt;
-        if (vis.lodAccum >= dt / Math.max(0.25, agent.lodIntervalScale) * 0.99 || agent.lodIntervalScale >= 0.99) {
-          vis.mixer.update(vis.lodAccum);
+        if (dSq <= 38 * 38) {
+          vis.mixer.update(dt + vis.lodAccum);
           vis.lodAccum = 0;
+        } else {
+          vis.lodAccum += dt;
+          const interval = dSq > 78 * 78 ? 0.14 : 0.085;
+          if (vis.lodAccum >= interval) {
+            vis.mixer.update(vis.lodAccum);
+            vis.lodAccum = 0;
+          }
         }
       } else {
         // Organic procedural stride/wing/waddle animation for unclipped CC0 skeletons (bear, penguin, lynx, owl)

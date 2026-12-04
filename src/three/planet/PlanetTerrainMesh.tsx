@@ -225,6 +225,7 @@ function buildQuadtreeTerrainTileGeometry(node: QuadtreeNodeSpec, seg: number): 
   geo.setAttribute('aBiomeB', new THREE.BufferAttribute(biomeB, 4));
   geo.setIndex(new THREE.BufferAttribute(getTerrainIndexTemplate(seg), 1));
   geo.computeBoundingSphere();
+  if (geo.boundingSphere) geo.boundingSphere.radius += 160;
 
   return {
     key: node.key,
@@ -265,7 +266,7 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
       envMapIntensity: 0.0,
     });
 
-    mat.customProgramCacheKey = () => 'nylarion-planet-quadtree-triplanar-v5';
+    mat.customProgramCacheKey = () => 'nylarion-planet-quadtree-triplanar-v6';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uForestDiff = { value: textures.forestGround };
       shader.uniforms.uDesertSand = { value: textures.desertSand };
@@ -290,7 +291,8 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
            varying vec3 vSphereDirP;
            varying vec3 vWorldNormP;
            varying vec4 vBiomeAP;
-           varying vec4 vBiomeBP;`
+           varying vec4 vBiomeBP;
+           varying float vCamDistP;`
         )
         .replace(
           '#include <begin_vertex>',
@@ -299,7 +301,9 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
            vSphereDirP = normalize(aSphereDir);
            vWorldNormP = normalize(mat3(modelMatrix) * normal);
            vBiomeAP = aBiomeA;
-           vBiomeBP = aBiomeB;`
+           vBiomeBP = aBiomeB;
+           vec4 wPosP = modelMatrix * vec4(transformed, 1.0);
+           vCamDistP = length(cameraPosition - wPosP.xyz);`
         );
 
       shader.fragmentShader = shader.fragmentShader
@@ -321,12 +325,13 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
            varying vec3 vWorldNormP;
            varying vec4 vBiomeAP;
            varying vec4 vBiomeBP;
+           varying float vCamDistP;
 
            // Scale factors keep exact integer repeats over PERIOD_M = 50.0 m across seams.
-           // Single-axis dominant planar lookup on LOW / Orbit saves 3x texture bandwidth.
-           vec3 sampleTriplanar(sampler2D tex, vec3 p, vec3 triW, float scale) {
+           // Single-axis dominant planar lookup on LOW, Orbit, or distant pixels (>88m) saves 3x texture bandwidth.
+           vec3 sampleTriplanar(sampler2D tex, vec3 p, vec3 triW, float scale, float distM) {
              vec3 res = vec3(0.0);
-             if (uFastTriplanar > 0.5) {
+             if (uFastTriplanar > 0.5 || distM > 88.0) {
                if (triW.y >= triW.x && triW.y >= triW.z) {
                  res = texture2D(tex, p.xz * scale).rgb;
                } else if (triW.x >= triW.z) {
@@ -356,16 +361,16 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
 
            float wFor = clamp(vBiomeAP.x, 0.0, 1.2);
            if (wFor > 0.02) {
-             vec3 fCol = sampleTriplanar(uForestDiff, vTriPosP, triW, 0.08) * vec3(0.50, 0.92, 0.38);
+             vec3 fCol = sampleTriplanar(uForestDiff, vTriPosP, triW, 0.08, vCamDistP) * vec3(0.50, 0.92, 0.38);
              accum += fCol * wFor;
              totalW += wFor;
            }
 
            float wDes = clamp(vBiomeAP.y, 0.0, 1.2);
            if (wDes > 0.02) {
-             vec3 sCol = sampleTriplanar(uDesertSand, vTriPosP, triW, 0.08) * vec3(1.16, 0.92, 0.56);
+             vec3 sCol = sampleTriplanar(uDesertSand, vTriPosP, triW, 0.08, vCamDistP) * vec3(1.16, 0.92, 0.56);
              if (slope > 0.14) {
-               vec3 cliffCol = sampleTriplanar(uDesertRock, vTriPosP, triW, 0.06) * vec3(1.12, 0.72, 0.45);
+               vec3 cliffCol = sampleTriplanar(uDesertRock, vTriPosP, triW, 0.06, vCamDistP) * vec3(1.12, 0.72, 0.45);
                sCol = mix(sCol, cliffCol, smoothstep(0.14, 0.42, slope));
              }
              accum += sCol * wDes;
@@ -374,10 +379,10 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
 
            float wFrz = clamp(vBiomeAP.z, 0.0, 1.2);
            if (wFrz > 0.02) {
-             vec3 snowCol = sampleTriplanar(uSnowDunes, vTriPosP, triW, 0.08) * vec3(0.96, 1.0, 1.08);
+             vec3 snowCol = sampleTriplanar(uSnowDunes, vTriPosP, triW, 0.08, vCamDistP) * vec3(0.96, 1.0, 1.08);
              float iceBlend = clamp(smoothstep(0.18, 0.46, slope) + vBiomeBP.w * 0.85, 0.0, 1.0);
              if (iceBlend > 0.02) {
-               vec3 iceCol = mix(vec3(0.58, 0.84, 0.98), sampleTriplanar(uGlacierIce, vTriPosP, triW, 0.06) * vec3(1.15, 1.45, 1.75), 0.7);
+               vec3 iceCol = mix(vec3(0.58, 0.84, 0.98), sampleTriplanar(uGlacierIce, vTriPosP, triW, 0.06, vCamDistP) * vec3(1.15, 1.45, 1.75), 0.7);
                snowCol = mix(snowCol, iceCol, iceBlend);
              }
              accum += snowCol * wFrz;
@@ -386,7 +391,7 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
 
            float wSea = clamp(vBiomeAP.w, 0.0, 1.2);
            if (wSea > 0.02) {
-             vec3 coralCol = sampleTriplanar(uCoralBed, vTriPosP, triW, 0.08) * mix(vec3(0.24, 0.40, 0.52), vec3(0.75, 0.90, 0.80), clamp(vBiomeBP.z, 0.0, 1.0));
+             vec3 coralCol = sampleTriplanar(uCoralBed, vTriPosP, triW, 0.08, vCamDistP) * mix(vec3(0.24, 0.40, 0.52), vec3(0.75, 0.90, 0.80), clamp(vBiomeBP.z, 0.0, 1.0));
              accum += coralCol * wSea;
              totalW += wSea;
            }
@@ -398,15 +403,15 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
            float steepCliff = smoothstep(0.30, 0.58, slope) * (1.0 - wDes * 0.75);
            float wRock = clamp(max(vBiomeBP.x, steepCliff * 0.76), 0.0, 1.0);
            if (wRock > 0.03) {
-             vec3 rFine = sampleTriplanar(uMountainRock, vTriPosP, triW, 0.14);
-             vec3 rCoarse = sampleTriplanar(uMountainRock, vTriPosP, triW, 0.04);
+             vec3 rFine = sampleTriplanar(uMountainRock, vTriPosP, triW, 0.14, vCamDistP);
+             vec3 rCoarse = sampleTriplanar(uMountainRock, vTriPosP, triW, 0.04, vCamDistP);
              vec3 rCol = mix(rCoarse, rFine, 0.55) * vec3(0.84, 0.88, 0.95);
              baseCol = mix(baseCol, rCol, clamp(wRock * 1.15, 0.0, 0.96));
            }
 
            float wBeach = clamp(vBiomeBP.y, 0.0, 1.0);
            if (wBeach > 0.03) {
-             vec3 bCol = sampleTriplanar(uBeachSand, vTriPosP, triW, 0.10) * vec3(1.06, 0.97, 0.79);
+             vec3 bCol = sampleTriplanar(uBeachSand, vTriPosP, triW, 0.10, vCamDistP) * vec3(1.06, 0.97, 0.79);
              baseCol = mix(baseCol, bCol, wBeach * 0.82);
            }
 
@@ -447,6 +452,8 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
   const activeKeySetRef = useRef<string>('');
   const evalTimerRef = useRef(0.2);
   const lastEvalCamRef = useRef(new THREE.Vector3(0, 0, 0));
+  const lastPosOriginRef = useRef(new THREE.Vector3(Infinity, Infinity, Infinity));
+  const lastPosTilesRef = useRef<BuiltTerrainTile[] | null>(null);
 
   useEffect(() => {
     if (builtSegRef.current !== prof.terrainSeg) {
@@ -474,9 +481,10 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
     evalTimerRef.current += dt;
     const cam64 = camWorld64Ref.current;
     const origin = renderOriginRef.current;
-    const movedLarge = cam64.distanceToSquared(lastEvalCamRef.current) > 250 * 250;
+    const camDistSq = cam64.distanceToSquared(lastEvalCamRef.current);
+    const movedLarge = camDistSq > 250 * 250;
 
-    if (evalTimerRef.current >= 0.09 || activeTiles.length === 0 || movedLarge) {
+    if (activeTiles.length === 0 || movedLarge || (evalTimerRef.current >= 0.14 && camDistSq > 36)) {
       evalTimerRef.current = 0;
       lastEvalCamRef.current.copy(cam64);
       const minLevel = 1;
@@ -580,14 +588,24 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
       }
     }
 
-    for (const tile of activeTiles) {
-      const m = meshRefs.current.get(tile.key);
-      if (m) {
-        m.position.set(
-          tile.tileCenterSea.x - origin.x,
-          tile.tileCenterSea.y - origin.y,
-          tile.tileCenterSea.z - origin.z
-        );
+    if (
+      lastPosTilesRef.current !== activeTiles ||
+      origin.distanceToSquared(lastPosOriginRef.current) > 1e-6
+    ) {
+      lastPosTilesRef.current = activeTiles;
+      lastPosOriginRef.current.copy(origin);
+      for (let i = 0; i < activeTiles.length; i++) {
+        const tile = activeTiles[i];
+        const m = meshRefs.current.get(tile.key);
+        if (m) {
+          m.position.set(
+            tile.tileCenterSea.x - origin.x,
+            tile.tileCenterSea.y - origin.y,
+            tile.tileCenterSea.z - origin.z
+          );
+          m.matrixAutoUpdate = false;
+          m.updateMatrix();
+        }
       }
     }
   });
@@ -604,9 +622,10 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
           name={`QuadTile_${tile.key}`}
           geometry={tile.geometry}
           material={material}
+          renderOrder={-2}
           receiveShadow={quality !== 'low' && !orbitGlobe}
           castShadow={false}
-          frustumCulled={false}
+          frustumCulled={true}
         />
       ))}
     </group>

@@ -1227,14 +1227,6 @@ export const PlanetScene: React.FC = () => {
             paused={paused}
           />
 
-          <PlanetAtmosphere
-            quality={quality}
-            orbitGlobe={orbitGlobe}
-            activeRegion={mounted ? liveStateRef.current.activeRegion : playerStateRef.current.activeRegion}
-            renderOriginRef={renderOriginRef}
-            envSnapshotRef={envSnapshotRef}
-            paused={paused}
-          />
           <PlanetTerrainMesh
             quality={quality}
             orbitGlobe={orbitGlobe}
@@ -1242,16 +1234,6 @@ export const PlanetScene: React.FC = () => {
             camWorld64Ref={camWorld64Ref}
             envSnapshotRef={envSnapshotRef}
           />
-          <SphericalOceanMesh
-            quality={quality}
-            orbitGlobe={orbitGlobe}
-            renderOriginRef={renderOriginRef}
-            camWorld64Ref={camWorld64Ref}
-            paused={paused}
-            sunDirWorldRef={sunDirWorldRef}
-            envSnapshotRef={envSnapshotRef}
-          />
-
           <PlanetPropInstances
             macroLayout={macroLayout}
             quality={quality}
@@ -1263,6 +1245,23 @@ export const PlanetScene: React.FC = () => {
             camWorld64Ref={camWorld64Ref}
             horseDirRef={activeFocusDirRef}
             horseSpeedRef={horseSpeedRef}
+            envSnapshotRef={envSnapshotRef}
+          />
+          <PlanetAtmosphere
+            quality={quality}
+            orbitGlobe={orbitGlobe}
+            activeRegion={mounted ? liveStateRef.current.activeRegion : playerStateRef.current.activeRegion}
+            renderOriginRef={renderOriginRef}
+            envSnapshotRef={envSnapshotRef}
+            paused={paused}
+          />
+          <SphericalOceanMesh
+            quality={quality}
+            orbitGlobe={orbitGlobe}
+            renderOriginRef={renderOriginRef}
+            camWorld64Ref={camWorld64Ref}
+            paused={paused}
+            sunDirWorldRef={sunDirWorldRef}
             envSnapshotRef={envSnapshotRef}
           />
           <SphericalTracksLayer
