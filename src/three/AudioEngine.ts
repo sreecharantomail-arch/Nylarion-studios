@@ -390,6 +390,104 @@ export class NylarionAudioEngine {
     src.stop(now + 2.7);
   }
 
+  public playWildlifeCue(
+    kind: 'bird' | 'eagle' | 'raven' | 'seagull' | 'rustle' | 'wolf' | 'none',
+    isWingFlap = false
+  ) {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain) return;
+    const now = ctx.currentTime;
+
+    if (isWingFlap) {
+      const { white } = this.getNoiseBuffers(ctx);
+      for (let i = 0; i < 2; i++) {
+        const t0 = now + i * 0.14;
+        const src = ctx.createBufferSource();
+        src.buffer = white;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(620, t0);
+        bp.frequency.exponentialRampToValueAtTime(280, t0 + 0.11);
+        bp.Q.value = 1.4;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.001, t0);
+        g.gain.linearRampToValueAtTime(0.055, t0 + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.0005, t0 + 0.12);
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(this.sfxGain);
+        src.start(t0);
+        src.stop(t0 + 0.13);
+      }
+    }
+
+    if (kind === 'none') return;
+    if (kind === 'rustle') {
+      const { white } = this.getNoiseBuffers(ctx);
+      const src = ctx.createBufferSource();
+      src.buffer = white;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1850;
+      bp.Q.value = 1.2;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.04, now + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.0005, now + 0.28);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.sfxGain);
+      src.start(now);
+      src.stop(now + 0.3);
+      return;
+    }
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    if (kind === 'eagle') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(2150, now);
+      osc.frequency.exponentialRampToValueAtTime(1250, now + 0.42);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.035, now + 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.0002, now + 0.48);
+    } else if (kind === 'raven') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(420, now);
+      osc.frequency.linearRampToValueAtTime(340, now + 0.22);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.032, now + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0002, now + 0.26);
+    } else if (kind === 'seagull') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1450, now);
+      osc.frequency.exponentialRampToValueAtTime(980, now + 0.34);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.034, now + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.0002, now + 0.38);
+    } else if (kind === 'wolf') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(290, now);
+      osc.frequency.linearRampToValueAtTime(440, now + 0.35);
+      osc.frequency.exponentialRampToValueAtTime(245, now + 1.25);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.052, now + 0.18);
+      gain.gain.exponentialRampToValueAtTime(0.0002, now + 1.32);
+    } else {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1850, now);
+      osc.frequency.exponentialRampToValueAtTime(2450, now + 0.12);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.028, now + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0002, now + 0.22);
+    }
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + (kind === 'wolf' ? 1.38 : 0.52));
+  }
+
   public playChime(pitchMultiplier = 1) {
     if (this.muted) return;
     const ctx = this.ensureContext();

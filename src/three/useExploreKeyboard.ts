@@ -1,4 +1,4 @@
-import { useEffect, type MutableRefObject } from 'react';
+import { useEffect, useRef, type MutableRefObject } from 'react';
 import type { ExploreControlInput } from './RiggedWhiteHorse';
 
 /** Shared keyboard WASD / Arrows / Shift / Space / Escape listener for horse riding modes. */
@@ -8,6 +8,9 @@ export function useExploreKeyboard(
   exploreInputRef: MutableRefObject<ExploreControlInput>,
   onExit: () => void
 ): void {
+  const onExitRef = useRef(onExit);
+  onExitRef.current = onExit;
+
   useEffect(() => {
     const resetInput = () => {
       exploreInputRef.current.forward = 0;
@@ -43,7 +46,7 @@ export function useExploreKeyboard(
     const onKeyDown = (e: KeyboardEvent) => {
       if (isEditable(e.target)) return;
       if (e.code === 'Escape') {
-        onExit();
+        onExitRef.current();
         return;
       }
       if (
@@ -81,6 +84,6 @@ export function useExploreKeyboard(
       window.removeEventListener('blur', onBlur);
       resetInput();
     };
-  }, [active, blocked, exploreInputRef, onExit]);
+  }, [active, blocked, exploreInputRef]);
 }
 

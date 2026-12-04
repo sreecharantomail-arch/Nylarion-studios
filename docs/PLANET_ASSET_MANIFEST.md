@@ -58,3 +58,44 @@ Central manifest tracking every 3D model, PBR texture material set, reused local
 - **AmbientCG (`ambientcg.com`):** Verified native `1K-JPG` ZIP downloads (`CC0 1.0`); used for glacier ice, wind-blown snow dunes, desert dunes, and canyon sandstone.
 - **Quaternius (`quaternius.com`):** Verified `CC0` Google Drive pack links; stylized low-poly aesthetic deferred in favor of photorealistic Poly Haven/AmbientCG PBR scans.
 - **Sketchfab (`sketchfab.com`) & Fab (`fab.com`):** Inspected without bypassing credentials; unauthenticated Sketchfab `/download` endpoints return `HTTP 401`, so zero credential-gated or `CC-BY-NC*` models were bundled.
+
+---
+
+## Stage 2 Wildlife GLB Models (`public/models/wildlife/*.glb`)
+
+All 22 wildlife models below were verified visually in headless Chromium + checked against upstream license declarations (`CC0 1.0 Public Domain`).
+
+| File | Asset ID | Source Collection | License | Size |
+| :--- | :--- | :--- | :--- | ---: |
+| `deer.glb` | `deer` | Quaternius Ultimate Animated Animal Pack | CC0 1.0 | 646.6 KB |
+| `stag.glb` | `stag` | Quaternius Ultimate Animated Animal Pack | CC0 1.0 | 669.1 KB |
+| `fox.glb` | `fox` | Quaternius Ultimate Animated Animal Pack | CC0 1.0 | 576.3 KB |
+| `wolf.glb` | `wolf` | Quaternius Ultimate Animated Animal Pack | CC0 1.0 | 594.4 KB |
+| `alpaca.glb` | `alpaca` | Quaternius Ultimate Animated Animal Pack | CC0 1.0 | 632.3 KB |
+| `rabbit.glb` | `rabbit` | OpenGameArt Rabbit (Snabisch) | CC0 1.0 | 990.5 KB |
+| `bird.glb` | `bird` | OpenGameArt 5 Low Poly Animals (styno333) | CC0 1.0 | 30.5 KB |
+| `eagle.glb` | `eagle` | OpenGameArt Animated Low-Poly Eagle (HR78) | CC0 1.0 | 196.0 KB |
+| `raven.glb` | `raven` | OpenGameArt Raven | CC0 1.0 | 146.9 KB |
+| `owl.glb` | `owl` | Polygonal Mind MomusPark (`Owl.glb`) | CC0 1.0 | 903.9 KB |
+| `butterfly.glb` | `butterfly` | OpenGameArt Butterfly Animated (Zuxal) | CC0 1.0 | 75.6 KB |
+| `bee.glb` | `bee` | Quaternius Platformer Pack (`Bee.glb`) | CC0 1.0 | 188.7 KB |
+| `crab.glb` | `crab` | Quaternius Platformer Pack (`Crab.glb`) | CC0 1.0 | 214.3 KB |
+| `dolphin.glb` | `dolphin` | Quaternius Animated Fish Pack (`Dolphin.glb`) | CC0 1.0 | 59.0 KB |
+| `fish.glb` | `fish` | Quaternius Animated Fish Pack (`Fish1.glb`) | CC0 1.0 | 68.6 KB |
+| `manta.glb` | `manta` | Quaternius Animated Fish Pack (`Manta_ray.glb`) | CC0 1.0 | 99.4 KB |
+| `whale.glb` | `whale` | Quaternius Animated Fish Pack (`Whale.glb`) | CC0 1.0 | 67.2 KB |
+| `snake.glb` | `snake` | Quaternius Easy Enemy Pack (`Snake.glb`) | CC0 1.0 | 211.6 KB |
+| `frog.glb` | `frog` | Quaternius Easy Enemy Pack (`Frog.glb`) | CC0 1.0 | 573.6 KB |
+| `mountain_lynx.glb` | `mountain_lynx` | Polygonal Mind MomusPark (`MountainLion.glb`) | CC0 1.0 | 1058.1 KB |
+| `polar_bear.glb` | `polar_bear` | OpenGameArt White Bear Low-Poly | CC0 1.0 | 48.3 KB |
+| `penguin.glb` | `penguin` | OpenGameArt Penguin Low-Poly | CC0 1.0 | 14.9 KB |
+
+### Documented CC0 Asset Inspection Rejections & Gaps (Stage 2)
+
+- **Rejected Broken / Corrupted Candidates:** OpenGameArt `oryx.glb` (fragmented mesh shreds), `flying-squirrel` (untextured glider sheet), `armadillo.glb`, `sheep_oga.glb`, and `croc_oga.glb` failed Chromium visual/geometry checks and were removed prior to bundling.
+- **Rejected Non-Commercial Candidates:** Ro.Me bird candidates (`Flamingo`, `Stork`, `Parrot`) were rejected because license terms did not match pure `CC0 1.0 Public Domain`.
+- **Open True-Species CC0 Gaps:**
+  1. **True Desert Lizard GLB:** No clean standalone CC0 low-poly lizard passed inspection; Quaternius `snake.glb` (Dune Viper) + `frog.glb` (Oasis Lagoon Frog) cover desert reptile/amphibian niches meanwhile.
+  2. **True Forest Squirrel GLB:** Candidate flying-squirrel sheet failed geometry/texture checks; `forest_rabbit`, `forest_fox`, `forest_deer`, `forest_stag`, `forest_songbird`, `forest_butterfly`, and `forest_bee` populate Emerald Forest instead.
+  3. **True Horned Mountain Goat GLB:** Candidate `oryx.glb` failed geometry checks; Quaternius `alpaca.glb` (`mountain_goat` Highland Cliff Grazer) + `mountain_lynx.glb` + `eagle.glb` + `raven.glb` populate Highland Peaks meanwhile.
+

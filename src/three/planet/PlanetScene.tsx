@@ -33,6 +33,9 @@ import { SphericalOceanMesh } from './SphericalOceanMesh';
 import { PlanetAtmosphere } from './PlanetAtmosphere';
 import { PlanetPropInstances } from './PlanetPropInstances';
 import { SphericalHorseRig, type SphericalHorseLiveState } from './SphericalHorseRig';
+import { PlanetWildlifeRig } from './PlanetWildlifeRig';
+import type { WildlifeSnapshotSummary } from './planetWildlife';
+import { SphericalTracksLayer, type TracksHandle } from './SphericalTracksLayer';
 
 interface SphereCameraState {
   yawOffset: number;
@@ -59,6 +62,9 @@ interface CameraSunRigProps {
   fogRef: React.MutableRefObject<THREE.FogExp2 | null>;
   envCtrlRef: React.MutableRefObject<PlanetEnvControllerState>;
   envSnapshotRef: React.MutableRefObject<PlanetEnvironmentSnapshot>;
+  horseSpeedRef: React.MutableRefObject<number>;
+  wildlifeSummaryRef: React.MutableRefObject<WildlifeSnapshotSummary | null>;
+  tracksRef: React.MutableRefObject<TracksHandle | null>;
   onThunder: (intensity: number) => void;
   onEnvUiSync: (env: PlanetEnvironmentSnapshot, coastalProximity: number) => void;
   paused: boolean;
@@ -93,12 +99,16 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
   fogRef,
   envCtrlRef,
   envSnapshotRef,
+  horseSpeedRef,
+  wildlifeSummaryRef,
+  tracksRef,
   onThunder,
   onEnvUiSync,
   paused,
 }) => {
   const { camera, gl, scene } = useThree();
   const initializedRef = useRef(false);
+  const prevAirRef = useRef(0);
   const prevOrbitRef = useRef<boolean | null>(null);
   const prevRegionRef = useRef<PlanetRegionId | null>(null);
   const envElapsedRef = useRef(0);
@@ -184,6 +194,36 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
     envElapsedRef.current += dt;
     const origin = renderOriginRef.current;
     const live = liveStateRef.current;
+    horseSpeedRef.current = live.speed;
+    if (!orbitGlobe && prevAirRef.current > 0.12 && live.airOffset <= 0.02) {
+      const surfLand = samplePlanetSurface(live.dir.x, live.dir.y, live.dir.z);
+      if (surfLand.height < 0.3) {
+        tracksRef.current?.emitWaterSplash(live.dir, live.dir, 7);
+      } else {
+        const kind =
+          surfLand.biomes.frozen > 0.45
+            ? 'snow'
+            : surfLand.biomes.desert > 0.45 || surfLand.biomes.beachSand > 0.4
+              ? 'sand'
+              : 'mud';
+        const rx = live.forwardTangent.y * live.dir.z - live.forwardTangent.z * live.dir.y;
+        const ry = live.forwardTangent.z * live.dir.x - live.forwardTangent.x * live.dir.z;
+        const rz = live.forwardTangent.x * live.dir.y - live.forwardTangent.y * live.dir.x;
+        const rLen = Math.hypot(rx, ry, rz) || 1;
+        const step = 0.22 / PLANET_SEA_RADIUS;
+        for (const sgn of [-1, 1]) {
+          _dirNorm
+            .set(
+              live.dir.x + (rx / rLen) * sgn * step,
+              live.dir.y + (ry / rLen) * sgn * step,
+              live.dir.z + (rz / rLen) * sgn * step
+            )
+            .normalize();
+          tracksRef.current?.emitPrint(_dirNorm, live.forwardTangent, live.dir, kind, 0.44, true);
+        }
+      }
+    }
+    prevAirRef.current = live.airOffset;
 
     if (orbitGlobe) {
       camera.up.set(0, 1, 0);
@@ -357,6 +397,7 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
       programs: gl.info.programs?.length ?? null,
       quality,
       sceneChildren: scene.children.length,
+      wildlife: wildlifeSummaryRef.current,
     };
   });
 
@@ -377,7 +418,7 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
 
 export const PlanetScene: React.FC = () => {
   const { quality, reducedMotion, guideOpen } = useStudio();
-  const { playChime, playHoofStep, playThunder, setEnvironmentState } = useStudioAudio();
+  const { playChime, playHoofStep, playThunder, playWildlifeCue, setEnvironmentState } = useStudioAudio();
 
   const [region, setRegion] = useState<PlanetRegionId>('forest-royal');
   const [orbitGlobe, setOrbitGlobe] = useState(false);
@@ -437,6 +478,13 @@ export const PlanetScene: React.FC = () => {
   const envCtrlRef = useRef<PlanetEnvControllerState>(createInitialEnvControllerState());
   const envSnapshotRef = useRef<PlanetEnvironmentSnapshot>(envCtrlRef.current.snapshot);
   const lastHudSigRef = useRef('');
+  const horseSpeedRef = useRef(0);
+  const tracksRef = useRef<TracksHandle | null>(null);
+  const hoofDirTmpRef = useRef(new THREE.Vector3());
+  const hoofSideRef = useRef(1);
+  const wildlifeSummaryRef = useRef<WildlifeSnapshotSummary | null>(null);
+  const [wildlifeHudCount, setWildlifeHudCount] = useState(0);
+  const [wildlifeSpeciesCount, setWildlifeSpeciesCount] = useState(0);
 
   const liveStateRef = useRef<SphericalHorseLiveState>({
     dir: horseDirStableRef.current,
@@ -593,7 +641,8 @@ export const PlanetScene: React.FC = () => {
             renderOriginRef={renderOriginRef}
             paused={paused}
             onHoofStep={(intensity) => {
-              const d = liveStateRef.current.dir;
+              const live = liveStateRef.current;
+              const d = live.dir;
               const surf = samplePlanetSurface(d.x, d.y, d.z);
               let surfaceType: HoofSurfaceType = 'grass';
               if (surf.height < 0.25) surfaceType = 'water';
@@ -601,6 +650,35 @@ export const PlanetScene: React.FC = () => {
               else if (surf.biomes.desert > 0.45 || surf.biomes.beachSand > 0.4) surfaceType = 'sand';
               else if (surf.biomes.mountainRock > 0.45) surfaceType = 'stone';
               playHoofStep(intensity, surfaceType);
+
+              if (!orbitGlobe && tracksRef.current) {
+                hoofSideRef.current *= -1;
+                if (surfaceType === 'water') {
+                  tracksRef.current.emitWaterSplash(d, d, intensity > 0.55 ? 5 : 3);
+                } else if (
+                  surfaceType === 'snow' ||
+                  surfaceType === 'sand' ||
+                  (surfaceType === 'grass' && envSnapshotRef.current.wetness > 0.28)
+                ) {
+                  const rx = live.forwardTangent.y * d.z - live.forwardTangent.z * d.y;
+                  const ry = live.forwardTangent.z * d.x - live.forwardTangent.x * d.z;
+                  const rz = live.forwardTangent.x * d.y - live.forwardTangent.y * d.x;
+                  const rLen = Math.hypot(rx, ry, rz) || 1;
+                  const off = (hoofSideRef.current * 0.22) / PLANET_SEA_RADIUS;
+                  hoofDirTmpRef.current
+                    .set(d.x + (rx / rLen) * off, d.y + (ry / rLen) * off, d.z + (rz / rLen) * off)
+                    .normalize();
+                  const pKind = surfaceType === 'snow' ? 'snow' : surfaceType === 'sand' ? 'sand' : 'mud';
+                  tracksRef.current.emitPrint(
+                    hoofDirTmpRef.current,
+                    live.forwardTangent,
+                    d,
+                    pKind,
+                    0.42,
+                    intensity > 0.52
+                  );
+                }
+              }
             }}
             onAssetReady={setAssetReport}
           />
@@ -624,6 +702,9 @@ export const PlanetScene: React.FC = () => {
             fogRef={fogRef}
             envCtrlRef={envCtrlRef}
             envSnapshotRef={envSnapshotRef}
+            horseSpeedRef={horseSpeedRef}
+            wildlifeSummaryRef={wildlifeSummaryRef}
+            tracksRef={tracksRef}
             onThunder={(intensity) => playThunder(intensity)}
             onEnvUiSync={(env, coastalProximity) => {
               setEnvironmentState({
@@ -685,7 +766,48 @@ export const PlanetScene: React.FC = () => {
             renderOriginRef={renderOriginRef}
             camWorld64Ref={camWorld64Ref}
             horseDirRef={horseDirStableRef}
+            horseSpeedRef={horseSpeedRef}
             envSnapshotRef={envSnapshotRef}
+          />
+          <SphericalTracksLayer
+            ref={tracksRef}
+            quality={quality}
+            orbitGlobe={orbitGlobe}
+            renderOriginRef={renderOriginRef}
+            envSnapshotRef={envSnapshotRef}
+          />
+          <PlanetWildlifeRig
+            quality={quality}
+            activeRegion={region}
+            orbitGlobe={orbitGlobe}
+            startLoading={assetReport.source !== 'loading'}
+            paused={paused}
+            macroObstacles={macroLayout.obstacles}
+            liveStateRef={liveStateRef}
+            renderOriginRef={renderOriginRef}
+            envSnapshotRef={envSnapshotRef}
+            onWildlifeSummary={(summary) => {
+              const prev = wildlifeSummaryRef.current;
+              wildlifeSummaryRef.current = summary;
+              const speciesCount = summary.speciesActive.length;
+              if (
+                !prev ||
+                prev.activeCount !== summary.activeCount ||
+                prev.speciesActive.length !== speciesCount
+              ) {
+                setWildlifeHudCount(summary.activeCount);
+                setWildlifeSpeciesCount(speciesCount);
+              }
+            }}
+            onWildlifeAudioCue={playWildlifeCue}
+            onAnimalPrint={(dir, fwd, normal, sizeScale) => {
+              const surf = samplePlanetSurface(dir.x, dir.y, dir.z);
+              if (surf.biomes.frozen > 0.42) {
+                tracksRef.current?.emitPrint(dir, fwd, normal, 'snow', sizeScale, false);
+              } else if (surf.biomes.desert > 0.4 || surf.biomes.beachSand > 0.38) {
+                tracksRef.current?.emitPrint(dir, fwd, normal, 'sand', sizeScale, false);
+              }
+            }}
           />
         </Canvas>
         );
@@ -893,6 +1015,14 @@ export const PlanetScene: React.FC = () => {
                     )
                   )}
                 </div>
+              </div>
+              <div className="pt-1.5 border-t border-slate-800/80 flex items-center justify-between text-[10px] font-sub">
+                <span className="uppercase tracking-[0.18em] text-emerald-300">Living Ecosystem</span>
+                <span className="text-slate-200 font-semibold">
+                  {orbitGlobe
+                    ? 'Orbital View'
+                    : `${wildlifeHudCount} Active · ${wildlifeSpeciesCount} Species`}
+                </span>
               </div>
             </div>
           )}

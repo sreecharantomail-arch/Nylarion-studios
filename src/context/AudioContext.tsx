@@ -16,6 +16,7 @@ interface AudioContextValue {
   playChime: (pitch?: number) => void;
   playHoofStep: (intensity?: number, surface?: HoofSurfaceType) => void;
   playThunder: (intensity?: number) => void;
+  playWildlifeCue: (kind: 'bird' | 'eagle' | 'raven' | 'seagull' | 'rustle' | 'wolf' | 'none', isWingFlap?: boolean) => void;
   setEnvironmentState: (state: EnvironmentalAudioState) => void;
 }
 
@@ -75,6 +76,7 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       playHoofStep: (intensity = 0.5, surface?: HoofSurfaceType) =>
         engineRef.current?.playHoofStep(intensity, surface),
       playThunder: (intensity = 0.8) => engineRef.current?.playThunder(intensity),
+      playWildlifeCue: (kind, isWingFlap) => engineRef.current?.playWildlifeCue(kind, isWingFlap),
       setEnvironmentState: (state: EnvironmentalAudioState) =>
         engineRef.current?.setEnvironmentState(state),
     }),

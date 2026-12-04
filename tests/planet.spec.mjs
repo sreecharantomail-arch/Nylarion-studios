@@ -132,6 +132,42 @@ try {
     { timeout: 6000 }
   );
 
+  // Stage 2: Verify Living World ecosystem telemetry, HUD indicator, and biome-specific wildlife spawning
+  await page.waitForFunction(
+    () => {
+      const w = window.__NYLARION_PLANET_DEBUG__?.wildlife;
+      return Boolean(w && w.activeCount >= 4 && Array.isArray(w.speciesActive) && w.speciesActive.length >= 3);
+    },
+    null,
+    { polling: 150, timeout: 20000 }
+  );
+
+  await page.getByRole('button', { name: 'Atmosphere and weather controls' }).click();
+  await page.getByText('Living Ecosystem').waitFor({ timeout: 5000 });
+  await page.getByRole('button', { name: 'Atmosphere and weather controls' }).click();
+
+  await page.getByRole('button', { name: /Sapphire Ocean/i }).first().click();
+  await page.waitForFunction(
+    () => {
+      const w = window.__NYLARION_PLANET_DEBUG__?.wildlife;
+      return Boolean(w?.speciesActive?.some((s) => s.startsWith('ocean_') || s.startsWith('coastal_')));
+    },
+    null,
+    { polling: 150, timeout: 20000 }
+  );
+
+  await page.getByRole('button', { name: /Frostcrown/i }).first().click();
+  await page.waitForFunction(
+    () => {
+      const w = window.__NYLARION_PLANET_DEBUG__?.wildlife;
+      return Boolean(
+        w?.speciesActive?.some((s) => s.startsWith('arctic_') || s.startsWith('polar_') || s.startsWith('snow_'))
+      );
+    },
+    null,
+    { polling: 150, timeout: 20000 }
+  );
+
   // Verify back navigation to completed Forest & Citadels realm preserves existing horse
   await page.getByRole('link', { name: 'Forest & Citadels', exact: true }).click();
   await page.waitForURL('**/universe');
@@ -139,7 +175,7 @@ try {
 
   assert.deepEqual(pageErrors, [], `Planet page errors: ${pageErrors.join(' | ')}`);
   assert.deepEqual(consoleErrors, [], `Planet console errors: ${consoleErrors.join(' | ')}`);
-  console.log('ALL SPHERICAL PLANET VERIFICATIONS PASSED (5 Continents, Orbit Globe, Day/Night & Weather, Audio, Spherical Horse Physics, Seamless Navigation).');
+  console.log('ALL SPHERICAL PLANET VERIFICATIONS PASSED (5 Continents, Orbit Globe, Day/Night & Weather, Audio, Spherical Horse Physics, Living Ecosystem, Seamless Navigation).');
 } catch (err) {
   console.error('PLANET TEST FAILED:', err);
   process.exitCode = 1;

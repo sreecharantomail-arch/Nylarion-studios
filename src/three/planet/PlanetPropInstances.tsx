@@ -121,6 +121,8 @@ const SHARED_PROP_WIND = {
   uWindTime: { value: 0 },
   uWindStrength: { value: 0.25 },
   uWindDir: { value: new THREE.Vector3(0.85, 0.0, 0.52) },
+  uRiderUp: { value: new THREE.Vector3(0, 1, 0) },
+  uRiderSpeed: { value: 0 },
 };
 
 const FOLIAGE_ASSET_KEYS = new Set<PlanetAssetKey>([
@@ -175,11 +177,13 @@ function tunePlanetPropMaterial(mat: THREE.Material, assetKey: PlanetAssetKey): 
 
   if ((isFoliageMat || FOLIAGE_ASSET_KEYS.has(assetKey)) && std.userData?.windHooked !== true) {
     std.userData = { ...(std.userData || {}), windHooked: true };
-    std.customProgramCacheKey = () => 'nylarion-planet-foliage-wind-v1';
+    std.customProgramCacheKey = () => 'nylarion-planet-foliage-wind-v2';
     std.onBeforeCompile = (shader) => {
       shader.uniforms.uWindTime = SHARED_PROP_WIND.uWindTime;
       shader.uniforms.uWindStrength = SHARED_PROP_WIND.uWindStrength;
       shader.uniforms.uWindDir = SHARED_PROP_WIND.uWindDir;
+      shader.uniforms.uRiderUp = SHARED_PROP_WIND.uRiderUp;
+      shader.uniforms.uRiderSpeed = SHARED_PROP_WIND.uRiderSpeed;
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
@@ -187,6 +191,8 @@ function tunePlanetPropMaterial(mat: THREE.Material, assetKey: PlanetAssetKey): 
            uniform float uWindTime;
            uniform float uWindStrength;
            uniform vec3 uWindDir;
+           uniform vec3 uRiderUp;
+           uniform float uRiderSpeed;
            varying float vWindH;`
         )
         .replace(
@@ -207,6 +213,18 @@ function tunePlanetPropMaterial(mat: THREE.Material, assetKey: PlanetAssetKey): 
            float windPhase = uWindTime * (1.7 + uWindStrength * 2.5) + dot(mvPosition.xyz, uWindDir) * 0.36;
            float swayWave = sin(windPhase) * 0.68 + sin(windPhase * 2.17 + 1.1) * 0.32;
            mvPosition.xyz += uWindDir * (swayWave * uWindStrength * windBend * 0.16);
+
+           // Foliage & shrub touch bending away from the passing horse in spherical tangent plane
+           float dRider = length(mvPosition.xyz);
+           float touchMask = (1.0 - smoothstep(0.45, 3.6, dRider)) * smoothstep(0.05, 1.4, vWindH);
+           if (touchMask > 0.002) {
+             vec3 tangentOut = mvPosition.xyz - uRiderUp * dot(mvPosition.xyz, uRiderUp);
+             float tLen = length(tangentOut);
+             if (tLen > 0.02) {
+               mvPosition.xyz += (tangentOut / tLen) * (touchMask * (0.48 + clamp(uRiderSpeed / 12.0, 0.0, 1.0) * 0.55));
+             }
+           }
+
            mvPosition = modelViewMatrix * mvPosition;
            gl_Position = projectionMatrix * mvPosition;`
         );
@@ -499,6 +517,7 @@ interface Props {
   renderOriginRef: React.MutableRefObject<THREE.Vector3>;
   camWorld64Ref: React.MutableRefObject<THREE.Vector3>;
   horseDirRef: React.MutableRefObject<THREE.Vector3>;
+  horseSpeedRef?: React.MutableRefObject<number>;
   envSnapshotRef: React.MutableRefObject<PlanetEnvironmentSnapshot>;
 }
 
@@ -512,6 +531,7 @@ export const PlanetPropInstances: React.FC<Props> = ({
   renderOriginRef,
   camWorld64Ref,
   horseDirRef,
+  horseSpeedRef,
   envSnapshotRef,
 }) => {
   const [assets, setAssets] = useState<LoadedAssetMap>({});
@@ -645,6 +665,8 @@ export const PlanetPropInstances: React.FC<Props> = ({
         .multiplyScalar(env.windTangentEast)
         .addScaledVector(_windNorth, env.windTangentNorth)
         .normalize();
+      SHARED_PROP_WIND.uRiderUp.value.copy(_windUp);
+      SHARED_PROP_WIND.uRiderSpeed.value = horseSpeedRef ? horseSpeedRef.current : 0;
     }
 
     if (orbitGlobe) {
