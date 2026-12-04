@@ -96,6 +96,17 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  getDiscoveries: (profileId: string) =>
+    requestJson<{ profileId: string; discoveredIds: string[]; count: number }>(
+      `/api/discoveries?profileId=${encodeURIComponent(profileId)}`
+    ),
+
+  recordDiscovery: (profileId: string, landmarkId: string, regionId: string) =>
+    requestJson<{ ok: boolean; discoveredIds: string[]; count: number }>('/api/discoveries', {
+      method: 'POST',
+      body: JSON.stringify({ profileId, landmarkId, regionId }),
+    }),
+
   async streamGuide(
     payload: { message: string; history: Array<{ role: 'user' | 'assistant'; content: string }> },
     handlers: {

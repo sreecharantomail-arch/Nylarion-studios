@@ -212,4 +212,51 @@ router.post('/analytics/event', analyticsLimiter, (req, res) => {
   return res.status(204).end();
 });
 
+router.get('/discoveries', (req, res) => {
+  const rawId = cleanText(String(req.query.profileId || ''), 64);
+  if (!/^[a-zA-Z0-9_-]{4,64}$/.test(rawId)) {
+    return res.status(400).json({ error: 'Valid explorer profileId is required.' });
+  }
+  const db = getDb();
+  const rows = db
+    .prepare('SELECT landmark_id, region_id, discovered_at FROM planet_discoveries WHERE profile_id = ? ORDER BY id ASC')
+    .all(rawId);
+  return res.json({
+    profileId: rawId,
+    discoveredIds: rows.map((r) => r.landmark_id),
+    entries: rows,
+    count: rows.length,
+  });
+});
+
+router.post('/discoveries', analyticsLimiter, (req, res) => {
+  const rawProfile = cleanText(String(req.body?.profileId || ''), 64);
+  const rawLandmark = cleanText(String(req.body?.landmarkId || ''), 80);
+  const rawRegion = cleanText(String(req.body?.regionId || ''), 48);
+
+  if (!/^[a-zA-Z0-9_-]{4,64}$/.test(rawProfile)) {
+    return res.status(400).json({ error: 'Valid explorer profileId is required.' });
+  }
+  if (!/^[a-z0-9_-]{3,80}$/.test(rawLandmark) || !/^[a-z0-9_-]{3,48}$/.test(rawRegion)) {
+    return res.status(400).json({ error: 'Valid landmarkId and regionId are required.' });
+  }
+
+  const db = getDb();
+  db.prepare(
+    `INSERT OR IGNORE INTO planet_discoveries (profile_id, landmark_id, region_id)
+     VALUES (?, ?, ?)`
+  ).run(rawProfile, rawLandmark, rawRegion);
+
+  const rows = db
+    .prepare('SELECT landmark_id FROM planet_discoveries WHERE profile_id = ? ORDER BY id ASC')
+    .all(rawProfile);
+
+  return res.status(201).json({
+    ok: true,
+    profileId: rawProfile,
+    discoveredIds: rows.map((r) => r.landmark_id),
+    count: rows.length,
+  });
+});
+
 export default router;

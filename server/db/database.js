@@ -154,6 +154,16 @@ function migrate(conn) {
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS planet_discoveries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      profile_id TEXT NOT NULL,
+      landmark_id TEXT NOT NULL,
+      region_id TEXT NOT NULL,
+      discovered_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(profile_id, landmark_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_discoveries_profile ON planet_discoveries(profile_id);
     CREATE INDEX IF NOT EXISTS idx_journal_project ON journal_entries(project_slug);
     CREATE INDEX IF NOT EXISTS idx_journal_date ON journal_entries(published_at DESC);
     CREATE INDEX IF NOT EXISTS idx_analytics_type_date ON analytics_events(event_type, created_at);

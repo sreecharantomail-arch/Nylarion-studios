@@ -45,6 +45,17 @@ import {
 } from './planetCastlePhysics';
 import { RoyalCitadelComplex } from './RoyalCitadelComplex';
 import { ForgottenKeepComplex } from './ForgottenKeepComplex';
+import { api } from '../../services/api';
+import {
+  getLandmarkChordRadius,
+  getOrCreateExplorerProfileId,
+  loadLocalDiscoveryIds,
+  saveLocalDiscoveryIds,
+  WORLD_DISCOVERY_LANDMARKS,
+  type WorldDiscoveryLandmark,
+} from './planetDiscovery';
+import { DiscoveryMonumentsLayer } from './DiscoveryMonumentsLayer';
+import { WorldAtlasModal } from './WorldAtlasModal';
 import { PLANET_QUALITY_PROFILES } from './planetQuality';
 import { PlanetTerrainMesh } from './PlanetTerrainMesh';
 import { SphericalOceanMesh } from './SphericalOceanMesh';
@@ -115,6 +126,7 @@ interface CameraSunRigProps {
   wildlifeSummaryRef: React.MutableRefObject<WildlifeSnapshotSummary | null>;
   tracksRef: React.MutableRefObject<TracksHandle | null>;
   gateStatesRef?: React.MutableRefObject<GateOpenStateMap>;
+  discoveredCountRef?: React.MutableRefObject<{ found: number; ids: string[]; atlasOpen: boolean }>;
   onThunder: (intensity: number) => void;
   onEnvUiSync: (env: PlanetEnvironmentSnapshot, coastalProximity: number) => void;
   paused: boolean;
@@ -164,6 +176,7 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
   wildlifeSummaryRef,
   tracksRef,
   gateStatesRef,
+  discoveredCountRef,
   onThunder,
   onEnvUiSync,
   paused,
@@ -667,6 +680,10 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
       ceilingRelY: (onFoot ? p : s).ceilingRelY,
       nearbyInteractableId: (onFoot ? p : s).nearbyInteractable?.id ?? null,
       gateStates: gateStatesRef ? { ...gateStatesRef.current } : {},
+      discoveredCount: discoveredCountRef?.current.found ?? 0,
+      discoveredIds: discoveredCountRef?.current.ids ?? [],
+      totalLandmarks: WORLD_DISCOVERY_LANDMARKS.length,
+      atlasOpen: discoveredCountRef?.current.atlasOpen ?? false,
     };
   });
 
@@ -743,6 +760,55 @@ export const PlanetScene: React.FC = () => {
   );
   const [nearbyInteractable, setNearbyInteractable] = useState<CastleInteractable | null>(null);
   const [gateOpenVersion, setGateOpenVersion] = useState(0);
+  const [atlasOpen, setAtlasOpen] = useState(false);
+  const [discoveredIds, setDiscoveredIds] = useState<string[]>(() => loadLocalDiscoveryIds());
+  const [discoveryBanner, setDiscoveryBanner] = useState<WorldDiscoveryLandmark | null>(null);
+  const profileIdRef = useRef<string>(getOrCreateExplorerProfileId());
+  const discoveredIdsRef = useRef<string[]>(discoveredIds);
+  const discoveryDebugRef = useRef<{ found: number; ids: string[]; atlasOpen: boolean }>({
+    found: discoveredIds.length,
+    ids: discoveredIds,
+    atlasOpen: false,
+  });
+  const discoveryBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  discoveredIdsRef.current = discoveredIds;
+  discoveryDebugRef.current = {
+    found: discoveredIds.length,
+    ids: discoveredIds,
+    atlasOpen,
+  };
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .getDiscoveries(profileIdRef.current)
+      .then((res) => {
+        if (!alive || !Array.isArray(res.discoveredIds)) return;
+        const merged = Array.from(new Set([...loadLocalDiscoveryIds(), ...res.discoveredIds]));
+        discoveredIdsRef.current = merged;
+        saveLocalDiscoveryIds(merged);
+        setDiscoveredIds(merged);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onGlobalAtlasKey = (e: KeyboardEvent) => {
+      if (guideOpen || e.repeat) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.code === 'KeyJ' || e.code === 'KeyM') {
+        setAtlasOpen((v) => !v);
+      } else if (e.code === 'Escape' && atlasOpen) {
+        setAtlasOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onGlobalAtlasKey);
+    return () => window.removeEventListener('keydown', onGlobalAtlasKey);
+  }, [guideOpen, atlasOpen]);
 
   const exploreInputRef = useRef<ExploreControlInput>({
     forward: 0,
@@ -883,6 +949,18 @@ export const PlanetScene: React.FC = () => {
       const activeInter = (isMountedNow || !exploreMode ? s.nearbyInteractable : p.nearbyInteractable) ?? null;
       setNearbyInteractable((prev) => (prev?.id === activeInter?.id ? prev : activeInter));
 
+      // Stage 6: Proximity Landmark Discovery Scanner (zero-overhead 12.5Hz spherical chord check)
+      const travDir = isMountedNow || !exploreMode ? s.dir : p.dir;
+      const curRoomId = isMountedNow || !exploreMode ? s.roomId : p.roomId;
+      for (let i = 0; i < WORLD_DISCOVERY_LANDMARKS.length; i++) {
+        const lm = WORLD_DISCOVERY_LANDMARKS[i];
+        if (discoveredIdsRef.current.includes(lm.id)) continue;
+        if (lm.requiresRoomId && curRoomId !== lm.requiresRoomId) continue;
+        if (travDir.distanceTo(lm.dir) <= getLandmarkChordRadius(lm)) {
+          unlockDiscovery(lm);
+        }
+      }
+
       const distM = Math.round(s.worldPos.distanceTo(p.worldPos));
       const nearHorse = isMountedNow || distM <= 4.35;
       const bondPct = Math.round(s.bondAffinity * 100);
@@ -941,8 +1019,24 @@ export const PlanetScene: React.FC = () => {
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (discoveryBannerTimerRef.current) clearTimeout(discoveryBannerTimerRef.current);
     };
   }, []);
+
+  const unlockDiscovery = (lm: WorldDiscoveryLandmark) => {
+    if (discoveredIdsRef.current.includes(lm.id)) return;
+    const next = [...discoveredIdsRef.current, lm.id];
+    discoveredIdsRef.current = next;
+    saveLocalDiscoveryIds(next);
+    setDiscoveredIds(next);
+    api.recordDiscovery(profileIdRef.current, lm.id, lm.region).catch(() => {});
+    playChime(lm.isSecret ? 1.42 : 1.24);
+    setDiscoveryBanner(lm);
+    if (discoveryBannerTimerRef.current) clearTimeout(discoveryBannerTimerRef.current);
+    discoveryBannerTimerRef.current = setTimeout(() => {
+      setDiscoveryBanner(null);
+    }, 4200);
+  };
 
   const cycleCameraMode = () => {
     setCameraMode((prev) =>
@@ -1045,12 +1139,16 @@ export const PlanetScene: React.FC = () => {
       playHorseVoiceCue('drink');
       showCompanionToast(`${active.title || active.label} — Steed refreshed`);
     } else {
+      if (active.secretId) {
+        const matched = WORLD_DISCOVERY_LANDMARKS.find((l) => l.id === active.secretId);
+        if (matched) unlockDiscovery(matched);
+      }
       playChime(1.26);
       showCompanionToast(`${active.title || active.label}: ${active.description || ''}`);
     }
   };
 
-  useExploreKeyboard(exploreMode, guideOpen, exploreInputRef, () => {
+  useExploreKeyboard(exploreMode, guideOpen || atlasOpen, exploreInputRef, () => {
     setMounted(true);
     setExploreMode(false);
   }, {
@@ -1063,7 +1161,7 @@ export const PlanetScene: React.FC = () => {
   });
 
   const cfg = PLANET_REGIONS[region];
-  const paused = tabHidden || reducedMotion || guideOpen;
+  const paused = tabHidden || reducedMotion || guideOpen || atlasOpen;
 
   useEffect(() => {
     const win = window as unknown as {
@@ -1351,6 +1449,14 @@ export const PlanetScene: React.FC = () => {
             gateStatesRef={gateStatesRef}
           />
 
+          <DiscoveryMonumentsLayer
+            quality={quality}
+            orbitGlobe={orbitGlobe}
+            discoveredIds={discoveredIds}
+            renderOriginRef={renderOriginRef}
+            camWorld64Ref={camWorld64Ref}
+          />
+
           <PlanetCameraAndSunRig
             region={region}
             orbitGlobe={orbitGlobe}
@@ -1373,6 +1479,7 @@ export const PlanetScene: React.FC = () => {
             fillLightRef={fillLightRef}
             ambientLightRef={ambientLightRef}
             gateStatesRef={gateStatesRef}
+            discoveredCountRef={discoveryDebugRef}
             hemiLightRef={hemiLightRef}
             fogRef={fogRef}
             envCtrlRef={envCtrlRef}
@@ -1528,7 +1635,9 @@ export const PlanetScene: React.FC = () => {
                 : null;
         })()}
         worldInteractLabel={nearbyInteractable ? nearbyInteractable.label : null}
+        atlasBadgeLabel={`Atlas ${discoveredIds.length}/${WORLD_DISCOVERY_LANDMARKS.length}`}
         onWorldInteract={handleWorldInteract}
+        onToggleAtlas={() => setAtlasOpen((v) => !v)}
         onMountToggle={handleMountToggle}
         onCallHorse={handleCallHorse}
         onFeedHorse={handleFeedHorse}
@@ -1615,6 +1724,15 @@ export const PlanetScene: React.FC = () => {
               >
                 <Play className="w-3.5 h-3.5" />
                 {guidedTour ? 'Pause Planet Tour' : 'Tour Continents'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setAtlasOpen(true)}
+                aria-label="Open World Atlas"
+                className="px-3.5 py-2 rounded-lg font-sub font-bold tracking-[0.14em] uppercase text-xs flex items-center gap-1.5 border bg-emerald-500/15 text-emerald-300 border-emerald-400/50 hover:bg-emerald-500/25 transition"
+              >
+                <Compass className="w-3.5 h-3.5" />
+                Atlas ({discoveredIds.length}/{WORLD_DISCOVERY_LANDMARKS.length})
               </button>
               <Link
                 to="/universe"
@@ -1745,6 +1863,45 @@ export const PlanetScene: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* Stage 6: Non-intrusive World Discovery Notification Banner */}
+      {discoveryBanner && (
+        <div
+          role="status"
+          data-testid="discovery-toast"
+          className="pointer-events-none fixed top-28 sm:top-24 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-2xl ny-panel border border-gold/70 bg-midnight/92 backdrop-blur-md shadow-2xl text-center max-w-md"
+        >
+          <span className="block font-sub text-[10px] font-bold tracking-[0.25em] uppercase text-gold">
+            {discoveryBanner.isSecret ? 'Hidden Secret Uncovered' : 'Landmark Charted'}
+          </span>
+          <span className="block font-display text-sm sm:text-base text-white mt-0.5">
+            {discoveryBanner.title}
+          </span>
+          <span className="block text-[11px] font-sub text-cyan-mist">
+            {discoveryBanner.subtitle}
+          </span>
+        </div>
+      )}
+
+      {/* Stage 6: Exploration Journal & World Atlas Modal */}
+      <WorldAtlasModal
+        open={atlasOpen}
+        onClose={() => setAtlasOpen(false)}
+        discoveredIds={discoveredIds}
+        activeRegion={mounted ? liveStateRef.current.activeRegion : playerStateRef.current.activeRegion}
+        travelerLatDeg={
+          +((Math.asin(Math.max(-1, Math.min(1, (mounted ? liveStateRef.current.dir : playerStateRef.current.dir).y))) * 180) / Math.PI).toFixed(2)
+        }
+        travelerLonDeg={
+          +((Math.atan2((mounted ? liveStateRef.current.dir : playerStateRef.current.dir).x, (mounted ? liveStateRef.current.dir : playerStateRef.current.dir).z) * 180) / Math.PI).toFixed(2)
+        }
+        onTravelToLandmark={(lm) => {
+          const actions = (window as unknown as {
+            __NYLARION_PLANET_ACTIONS__?: { placeOnFootAtGeo?: (lat: number, lon: number) => void };
+          }).__NYLARION_PLANET_ACTIONS__;
+          actions?.placeOnFootAtGeo?.(lm.latDeg, lm.lonDeg);
+        }}
+      />
 
       {/* Bottom 5-Continent Planetary Rail */}
       <div
