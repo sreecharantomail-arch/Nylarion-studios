@@ -14,7 +14,8 @@ interface AudioContextValue {
   setMusicVolume: (v: number) => void;
   setSfxVolume: (v: number) => void;
   playChime: (pitch?: number) => void;
-  playHoofStep: (intensity?: number, surface?: HoofSurfaceType) => void;
+  playHoofStep: (intensity?: number, surface?: HoofSurfaceType, isSkid?: boolean) => void;
+  playHorseVoiceCue: (kind: 'nicker' | 'whinny' | 'snort' | 'drink' | 'groom') => void;
   playThunder: (intensity?: number) => void;
   playWildlifeCue: (kind: 'bird' | 'eagle' | 'raven' | 'seagull' | 'rustle' | 'wolf' | 'none', isWingFlap?: boolean) => void;
   setEnvironmentState: (state: EnvironmentalAudioState) => void;
@@ -73,8 +74,9 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         engineRef.current?.setSfxVolume(v);
       },
       playChime: (pitch = 1) => engineRef.current?.playChime(pitch),
-      playHoofStep: (intensity = 0.5, surface?: HoofSurfaceType) =>
-        engineRef.current?.playHoofStep(intensity, surface),
+      playHoofStep: (intensity = 0.5, surface?: HoofSurfaceType, isSkid = false) =>
+        engineRef.current?.playHoofStep(intensity, surface, isSkid),
+      playHorseVoiceCue: (kind) => engineRef.current?.playHorseVoiceCue(kind),
       playThunder: (intensity = 0.8) => engineRef.current?.playThunder(intensity),
       playWildlifeCue: (kind, isWingFlap) => engineRef.current?.playWildlifeCue(kind, isWingFlap),
       setEnvironmentState: (state: EnvironmentalAudioState) =>

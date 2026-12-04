@@ -27,6 +27,7 @@ export interface ExploreControlInput {
   turn: number;
   sprint: boolean;
   jumpQueued: boolean;
+  walk?: boolean;
 }
 
 export interface HorseLiveTransform {

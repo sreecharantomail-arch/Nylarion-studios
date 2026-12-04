@@ -20,6 +20,7 @@ import {
   type WildlifeSpeciesSpec,
 } from './wildlifeCatalog';
 import type { SphericalHorseLiveState } from './SphericalHorseRig';
+import type { SphericalPlayerLiveState } from './SphericalPlayerRig';
 import type { PlanetEnvironmentSnapshot } from './planetEnvironment';
 
 interface Props {
@@ -30,6 +31,8 @@ interface Props {
   paused?: boolean;
   macroObstacles: PlanetObstacle[];
   liveStateRef: React.MutableRefObject<SphericalHorseLiveState>;
+  playerStateRef?: React.MutableRefObject<SphericalPlayerLiveState>;
+  nearestWildlifeDirRef?: React.MutableRefObject<THREE.Vector3 | null>;
   renderOriginRef: React.MutableRefObject<THREE.Vector3>;
   envSnapshotRef: React.MutableRefObject<PlanetEnvironmentSnapshot>;
   onWildlifeSummary?: (summary: WildlifeSnapshotSummary) => void;
@@ -78,6 +81,7 @@ const _mat = new THREE.Matrix4();
 const _targetQ = new THREE.Quaternion();
 const _bankQ = new THREE.Quaternion();
 const _tmpV = new THREE.Vector3();
+const _nearestWildDir = new THREE.Vector3();
 
 function computeSkinnedBox(root: THREE.Object3D): THREE.Box3 {
   root.updateMatrixWorld(true);
@@ -191,6 +195,8 @@ export const PlanetWildlifeRig: React.FC<Props> = ({
   paused = false,
   macroObstacles,
   liveStateRef,
+  playerStateRef,
+  nearestWildlifeDirRef,
   renderOriginRef,
   envSnapshotRef,
   onWildlifeSummary,
@@ -382,31 +388,37 @@ export const PlanetWildlifeRig: React.FC<Props> = ({
 
     const live = liveStateRef.current;
     const horseDir = live.dir;
+    const playerLive = playerStateRef?.current;
+    const onFoot = !live.mounted && !!playerLive;
+    const focusDir = onFoot ? playerLive.dir : horseDir;
     const origin = renderOriginRef.current;
     const env = envSnapshotRef.current;
 
-    // Refresh local obstacle spatial cache every ~55 m rider shift
+    // Refresh local obstacle spatial cache every ~55 m traveler shift
     if (
       obsCacheRef.current.obs.length === 0 ||
-      obsCacheRef.current.dir.distanceTo(horseDir) > 55 / PLANET_SEA_RADIUS
+      obsCacheRef.current.dir.distanceTo(focusDir) > 55 / PLANET_SEA_RADIUS
     ) {
-      const cells = getActivePropCells(horseDir, 155);
+      const cells = getActivePropCells(focusDir, 155);
       const obs: PlanetObstacle[] = [];
       const cutoff = 230 / PLANET_SEA_RADIUS;
       for (let i = 0; i < macroObstacles.length; i++) {
-        if (macroObstacles[i].dir.distanceTo(horseDir) < cutoff) obs.push(macroObstacles[i]);
+        if (macroObstacles[i].dir.distanceTo(focusDir) < cutoff) obs.push(macroObstacles[i]);
       }
       for (const c of cells) {
         obs.push(...samplePropCellPlacements(c, 1.0).obstacles);
       }
-      obsCacheRef.current = { dir: horseDir.clone(), obs };
+      obsCacheRef.current = { dir: focusDir.clone(), obs };
     }
 
-    // Step AI state machine
+    // Step AI state machine (gentle stealth radius when exploring on foot vs galloping horseback)
     const simOut = simRef.current.step({
       dt,
-      horseDir,
-      horseSpeed: live.speed,
+      horseDir: focusDir,
+      horseSpeed: onFoot ? playerLive.speed : live.speed,
+      horseMounted: live.mounted,
+      horseMovementState: onFoot ? playerLive.gait : live.movementState,
+      horseSkidding: onFoot ? false : live.isSkidding,
       quality,
       localObstacles: obsCacheRef.current.obs,
       rainIntensity: env.rainIntensity,
@@ -419,13 +431,23 @@ export const PlanetWildlifeRig: React.FC<Props> = ({
       onWildlifeAudioCue(simOut.alertedCall || 'bird', Boolean(simOut.wingFlap));
     }
 
-    // Reconcile active agents with pooled Three.js skeleton visuals
+    // Reconcile active agents with pooled Three.js skeleton visuals & report nearest animal to horse for idle awareness
     const activeIds = new Set<string>();
     const envBudget = WILDLIFE_QUALITY_BUDGETS[quality];
     const allowCast = envBudget.castShadow;
+    let bestWildChord = 28 / PLANET_SEA_RADIUS;
+    let foundNearestWild = false;
 
     for (const agent of simRef.current.getAgents()) {
       activeIds.add(agent.uid);
+      if (nearestWildlifeDirRef && agent.spec.locomotion !== 'swim') {
+        const chordToHorse = agent.dir.distanceTo(horseDir);
+        if (chordToHorse > 2.2 / PLANET_SEA_RADIUS && chordToHorse < bestWildChord) {
+          bestWildChord = chordToHorse;
+          _nearestWildDir.copy(agent.dir);
+          foundNearestWild = true;
+        }
+      }
       let vis = activeVisualsRef.current.get(agent.uid);
       if (!vis) {
         vis = acquireVisualAgent(agent) || undefined;
@@ -511,6 +533,10 @@ export const PlanetWildlifeRig: React.FC<Props> = ({
           onAnimalPrint(_tmpV, _bz, _by, THREE.MathUtils.clamp(agent.spec.targetSizeM * 0.42, 0.25, 0.85));
         }
       }
+    }
+
+    if (nearestWildlifeDirRef) {
+      nearestWildlifeDirRef.current = foundNearestWild ? _nearestWildDir : null;
     }
 
     // Recycle despawned visuals back into pool cleanly

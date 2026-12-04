@@ -1,15 +1,26 @@
 import { useEffect, useRef, type MutableRefObject } from 'react';
 import type { ExploreControlInput } from './RiggedWhiteHorse';
 
+export interface ExploreExtraKeyHandlers {
+  onCycleCamera?: () => void;
+  onMountToggle?: () => void;
+  onCallHorse?: () => void;
+  onFeedHorse?: () => void;
+  onGroomHorse?: () => void;
+}
+
 /** Shared keyboard WASD / Arrows / Shift / Space / Escape listener for horse riding modes. */
 export function useExploreKeyboard(
   active: boolean,
   blocked: boolean,
   exploreInputRef: MutableRefObject<ExploreControlInput>,
-  onExit: () => void
+  onExit: () => void,
+  extraHandlers?: ExploreExtraKeyHandlers
 ): void {
   const onExitRef = useRef(onExit);
   onExitRef.current = onExit;
+  const extraRef = useRef(extraHandlers);
+  extraRef.current = extraHandlers;
 
   useEffect(() => {
     const resetInput = () => {
@@ -17,6 +28,7 @@ export function useExploreKeyboard(
       exploreInputRef.current.turn = 0;
       exploreInputRef.current.sprint = false;
       exploreInputRef.current.jumpQueued = false;
+      exploreInputRef.current.walk = false;
     };
 
     if (!active || blocked) {
@@ -24,6 +36,7 @@ export function useExploreKeyboard(
       return;
     }
 
+    let walkToggle = false;
     const keys = new Set<string>();
     const syncKeys = () => {
       const fwd =
@@ -35,6 +48,7 @@ export function useExploreKeyboard(
       exploreInputRef.current.forward = fwd;
       exploreInputRef.current.turn = trn;
       exploreInputRef.current.sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
+      exploreInputRef.current.walk = walkToggle || keys.has('AltLeft') || keys.has('AltRight');
     };
 
     const isEditable = (el: EventTarget | null) =>
@@ -54,9 +68,29 @@ export function useExploreKeyboard(
         e.code === 'ArrowUp' ||
         e.code === 'ArrowDown' ||
         e.code === 'ArrowLeft' ||
-        e.code === 'ArrowRight'
+        e.code === 'ArrowRight' ||
+        e.code === 'AltLeft' ||
+        e.code === 'AltRight'
       ) {
         e.preventDefault();
+      }
+      if (e.code === 'KeyQ' && !e.repeat) {
+        walkToggle = !walkToggle;
+      }
+      if (e.code === 'KeyC' && !e.repeat) {
+        extraRef.current?.onCycleCamera?.();
+      }
+      if (e.code === 'KeyE' && !e.repeat) {
+        extraRef.current?.onMountToggle?.();
+      }
+      if (e.code === 'KeyV' && !e.repeat) {
+        extraRef.current?.onCallHorse?.();
+      }
+      if (e.code === 'KeyF' && !e.repeat) {
+        extraRef.current?.onFeedHorse?.();
+      }
+      if (e.code === 'KeyG' && !e.repeat) {
+        extraRef.current?.onGroomHorse?.();
       }
       if (e.code === 'Space' && !e.repeat) {
         exploreInputRef.current.jumpQueued = true;
@@ -71,6 +105,7 @@ export function useExploreKeyboard(
     };
 
     const onBlur = () => {
+      walkToggle = false;
       keys.clear();
       resetInput();
     };

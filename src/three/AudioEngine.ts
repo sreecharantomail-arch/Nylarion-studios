@@ -11,7 +11,7 @@ export interface EnvironmentalAudioState {
   orbitGlobe?: boolean;
 }
 
-export type HoofSurfaceType = 'grass' | 'sand' | 'snow' | 'stone' | 'water';
+export type HoofSurfaceType = 'grass' | 'sand' | 'snow' | 'ice' | 'stone' | 'water';
 
 const REGION_CHORDS: Record<EnvironmentalAudioState['region'], [number, number, number, number]> = {
   'forest-universe': [73.42, 110.0, 164.81, 185.0],
@@ -510,7 +510,83 @@ export class NylarionAudioEngine {
     osc.stop(now + 0.6);
   }
 
-  public playHoofStep(intensity = 0.5, surface: HoofSurfaceType = 'grass') {
+  public playHorseVoiceCue(kind: 'nicker' | 'whinny' | 'snort' | 'drink' | 'groom') {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain) return;
+    const now = ctx.currentTime;
+
+    if (kind === 'snort' || kind === 'groom') {
+      const { white } = this.getNoiseBuffers(ctx);
+      const src = ctx.createBufferSource();
+      src.buffer = white;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(kind === 'snort' ? 920 : 2100, now);
+      bp.frequency.exponentialRampToValueAtTime(kind === 'snort' ? 420 : 1200, now + 0.16);
+      bp.Q.value = kind === 'snort' ? 2.2 : 1.4;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(kind === 'snort' ? 0.065 : 0.045, now + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0003, now + 0.18);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.sfxGain);
+      src.start(now);
+      src.stop(now + 0.2);
+      return;
+    }
+
+    if (kind === 'drink') {
+      const { pink } = this.getNoiseBuffers(ctx);
+      const src = ctx.createBufferSource();
+      src.buffer = pink;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(640, now);
+      bp.Q.value = 3.0;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.055, now + 0.08);
+      g.gain.exponentialRampToValueAtTime(0.0004, now + 0.34);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.sfxGain);
+      src.start(now);
+      src.stop(now + 0.36);
+      return;
+    }
+
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    if (kind === 'whinny') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(580, now);
+      osc.frequency.exponentialRampToValueAtTime(840, now + 0.12);
+      osc.frequency.exponentialRampToValueAtTime(420, now + 0.56);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.05, now + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.0002, now + 0.6);
+    } else {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(220, now);
+      osc.frequency.linearRampToValueAtTime(280, now + 0.08);
+      osc.frequency.exponentialRampToValueAtTime(175, now + 0.28);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.045, now + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0002, now + 0.3);
+    }
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 1350;
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.65);
+  }
+
+  public playHoofStep(intensity = 0.5, surface: HoofSurfaceType = 'grass', isSkid = false) {
     if (this.muted) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxGain) return;
@@ -522,18 +598,31 @@ export class NylarionAudioEngine {
 
     const pitch =
       surface === 'stone'
-        ? 185
+        ? 195
+        : surface === 'ice'
+        ? 220
         : surface === 'sand'
-        ? 85
+        ? 82
         : surface === 'snow'
-        ? 95
+        ? 92
         : surface === 'water'
         ? 145
         : 115;
-    const cutoff = surface === 'stone' ? 540 : surface === 'water' ? 680 : surface === 'sand' ? 190 : 270;
+    const cutoff =
+      surface === 'stone'
+        ? 580
+        : surface === 'ice'
+        ? 940
+        : surface === 'water'
+        ? 700
+        : surface === 'sand'
+        ? 210
+        : surface === 'snow'
+        ? 260
+        : 290;
 
-    osc.type = surface === 'stone' ? 'triangle' : 'sine';
-    osc.frequency.setValueAtTime(pitch + Math.random() * 25, now);
+    osc.type = surface === 'stone' || surface === 'ice' ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(pitch + Math.random() * 24, now);
     osc.frequency.exponentialRampToValueAtTime(38, now + 0.09);
 
     filter.type = 'lowpass';
@@ -548,6 +637,42 @@ export class NylarionAudioEngine {
     gain.connect(this.sfxGain);
     osc.start(now);
     osc.stop(now + 0.12);
+
+    // Textured surface noise grain + elongated braking skid layer
+    if (surface !== 'grass' || isSkid) {
+      const { white } = this.getNoiseBuffers(ctx);
+      const texSrc = ctx.createBufferSource();
+      texSrc.buffer = white;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      const dur = isSkid ? 0.16 : 0.08;
+      const fCenter =
+        surface === 'water'
+          ? 1450
+          : surface === 'ice'
+          ? 1850
+          : surface === 'snow'
+          ? 860
+          : surface === 'sand'
+          ? 560
+          : surface === 'stone'
+          ? 1250
+          : 780;
+      bp.frequency.setValueAtTime(fCenter, now);
+      if (surface === 'water' || isSkid) {
+        bp.frequency.exponentialRampToValueAtTime(Math.max(260, fCenter * 0.45), now + dur);
+      }
+      bp.Q.value = surface === 'ice' ? 2.4 : 1.1;
+      const tg = ctx.createGain();
+      tg.gain.setValueAtTime(0.001, now);
+      tg.gain.linearRampToValueAtTime((isSkid ? 0.065 : 0.036) * intensity, now + 0.015);
+      tg.gain.exponentialRampToValueAtTime(0.0003, now + dur);
+      texSrc.connect(bp);
+      bp.connect(tg);
+      tg.connect(this.sfxGain);
+      texSrc.start(now);
+      texSrc.stop(now + dur + 0.02);
+    }
   }
 
   public destroy() {

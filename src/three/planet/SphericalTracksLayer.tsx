@@ -10,9 +10,10 @@ export interface TracksHandle {
     dir: THREE.Vector3,
     fwd: THREE.Vector3,
     normal: THREE.Vector3,
-    kind: 'snow' | 'sand' | 'mud',
+    kind: 'snow' | 'sand' | 'mud' | 'ice',
     sizeMeters: number,
-    emitPuff?: boolean
+    emitPuff?: boolean,
+    isSkid?: boolean
   ) => void;
   emitWaterSplash: (dir: THREE.Vector3, normal: THREE.Vector3, count?: number) => void;
 }
@@ -29,6 +30,7 @@ interface PrintSlot {
   worldPos64: THREE.Vector3;
   quat: THREE.Quaternion;
   scale: number;
+  stretchZ: number;
   age: number;
   maxAge: number;
   color: THREE.Color;
@@ -53,10 +55,12 @@ const _mat = new THREE.Matrix4();
 const _tmpPos = new THREE.Vector3();
 const _scaleVec = new THREE.Vector3();
 const _cSnow = new THREE.Color('#46648b');
+const _cIce = new THREE.Color('#b6daff');
 const _cSand = new THREE.Color('#664720');
 const _cMud = new THREE.Color('#3b2d1f');
 const _cPuffSnow = new THREE.Color('#eef7ff');
 const _cPuffSand = new THREE.Color('#e6c98e');
+const _cPuffMud = new THREE.Color('#7a6248');
 const _cPuffWater = new THREE.Color('#cbefff');
 
 function createPrintDecalTexture(): THREE.CanvasTexture {
@@ -112,6 +116,7 @@ export const SphericalTracksLayer = React.forwardRef<TracksHandle, Props>(
           worldPos64: new THREE.Vector3(),
           quat: new THREE.Quaternion(),
           scale: 0.4,
+          stretchZ: 1.0,
           age: 0,
           maxAge: 20,
           color: new THREE.Color('#778899'),
@@ -183,7 +188,7 @@ export const SphericalTracksLayer = React.forwardRef<TracksHandle, Props>(
     useImperativeHandle(
       ref,
       () => ({
-        emitPrint: (dir, fwd, normal, kind, sizeMeters, emitPuff = true) => {
+        emitPrint: (dir, fwd, normal, kind, sizeMeters, emitPuff = true, isSkid = false) => {
           if (orbitGlobe) return;
           const surf = samplePlanetSurface(dir.x, dir.y, dir.z);
           if (surf.height < 0.02) return;
@@ -203,24 +208,26 @@ export const SphericalTracksLayer = React.forwardRef<TracksHandle, Props>(
           slot.age = 0;
           slot.maxAge = quality === 'low' ? 12 : 20;
           slot.scale = sizeMeters * 1.25;
+          slot.stretchZ = isSkid ? 2.0 : 1.0;
           slot.worldPos64.copy(dir).multiplyScalar(surf.radius + 0.085);
           slot.quat.setFromRotationMatrix(_mat);
-          slot.color.copy(kind === 'snow' ? _cSnow : kind === 'sand' ? _cSand : _cMud);
+          slot.color.copy(kind === 'snow' ? _cSnow : kind === 'ice' ? _cIce : kind === 'sand' ? _cSand : _cMud);
 
-          if (emitPuff && quality !== 'low') {
-            for (let k = 0; k < 2; k++) {
+          if ((emitPuff || isSkid) && quality !== 'low') {
+            const puffCount = isSkid ? 4 : 2;
+            for (let k = 0; k < puffCount; k++) {
               const ps = puffs[puffCursorRef.current];
               puffCursorRef.current = (puffCursorRef.current + 1) % MAX_PUFFS;
               ps.active = true;
               ps.age = 0;
-              ps.maxAge = 0.52 + Math.random() * 0.25;
+              ps.maxAge = (isSkid ? 0.65 : 0.52) + Math.random() * 0.25;
               ps.worldPos64.copy(dir).multiplyScalar(surf.radius + 0.24);
               ps.vel
                 .copy(_by)
-                .multiplyScalar(1.1 + Math.random() * 0.9)
-                .addScaledVector(_bz, -0.8 - Math.random() * 0.6)
-                .addScaledVector(_bx, (Math.random() - 0.5) * 1.2);
-              ps.color.copy(kind === 'snow' ? _cPuffSnow : _cPuffSand);
+                .multiplyScalar((isSkid ? 1.45 : 1.1) + Math.random() * 0.9)
+                .addScaledVector(_bz, (isSkid ? 0.9 : -0.8) - Math.random() * 0.5)
+                .addScaledVector(_bx, (Math.random() - 0.5) * 1.3);
+              ps.color.copy(kind === 'snow' || kind === 'ice' ? _cPuffSnow : kind === 'sand' ? _cPuffSand : _cPuffMud);
             }
           }
         },
@@ -274,7 +281,7 @@ export const SphericalTracksLayer = React.forwardRef<TracksHandle, Props>(
               slot.worldPos64.y - origin.y,
               slot.worldPos64.z - origin.z
             );
-            _scaleVec.set(sc * 0.72, sc, sc);
+            _scaleVec.set(sc * 0.72, sc, sc * slot.stretchZ);
             _mat.compose(_tmpPos, slot.quat, _scaleVec);
             mesh.setMatrixAt(visibleCount, _mat);
             mesh.setColorAt(visibleCount, slot.color);

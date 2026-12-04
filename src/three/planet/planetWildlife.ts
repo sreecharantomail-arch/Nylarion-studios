@@ -503,13 +503,27 @@ export class SphericalWildlifeSimulation {
     dt: number;
     horseDir: THREE.Vector3;
     horseSpeed: number;
+    horseMounted?: boolean;
+    horseMovementState?: string;
+    horseSkidding?: boolean;
     quality: GraphicsQuality;
     localObstacles: PlanetObstacle[];
     rainIntensity: number;
     windStrength01: number;
     isNight: boolean;
   }): { alertedCall?: WildlifeSpeciesSpec['callKind']; wingFlap?: boolean } {
-    const { dt, horseDir, horseSpeed, quality, localObstacles, rainIntensity, isNight } = params;
+    const {
+      dt,
+      horseDir,
+      horseSpeed,
+      horseMounted = true,
+      horseMovementState = 'Idle',
+      horseSkidding = false,
+      quality,
+      localObstacles,
+      rainIntensity,
+      isNight,
+    } = params;
     this.elapsed += dt;
 
     const sigCheck = horseDir.distanceTo(this.lastSpawnDir) > 32 / PLANET_SEA_RADIUS || this.agents.size === 0 || this.heroQuality !== quality;
@@ -521,7 +535,10 @@ export class SphericalWildlifeSimulation {
     let alertedCall: WildlifeSpeciesSpec['callKind'] | undefined;
     let wingFlap = false;
 
-    const speedBonusDist = Math.min(7.5, horseSpeed * 0.6);
+    const quietStance = !horseMounted || horseMovementState === 'Walk' || horseMovementState === 'Idle';
+    const stanceMult = quietStance ? 0.72 : 1.0;
+    const commotionBonus = horseSkidding || horseMovementState === 'Jump' || horseMovementState === 'Land' ? 4.0 : 0;
+    const speedBonusDist = quietStance ? 0 : Math.min(8.4, horseSpeed * 0.62) + commotionBonus;
 
     for (const agent of this.agents.values()) {
       agent.justTriggeredCall = false;
@@ -540,7 +557,7 @@ export class SphericalWildlifeSimulation {
       // === FLYING BIRDS & INSECTS ===
       if (spec.locomotion === 'fly' || spec.locomotion === 'insect') {
         const isBird = spec.locomotion === 'fly';
-        const effectiveFlee = spec.fleeDistM + speedBonusDist * (isBird ? 0.6 : 0.25);
+        const effectiveFlee = spec.fleeDistM * stanceMult + speedBonusDist * (isBird ? 0.65 : 0.25);
 
         if (isBird && agent.state === 'perched') {
           agent.speed = 0;
@@ -680,8 +697,8 @@ export class SphericalWildlifeSimulation {
       }
 
       // === TERRESTRIAL & SHORELINE ANIMALS ===
-      const fDist = spec.fleeDistM + speedBonusDist * (spec.temperament === 'prey' ? 0.65 : 0.2);
-      const aDist = spec.alertDistM + speedBonusDist * 0.5;
+      const fDist = spec.fleeDistM * stanceMult + speedBonusDist * (spec.temperament === 'prey' ? 0.7 : 0.22);
+      const aDist = spec.alertDistM * stanceMult + speedBonusDist * 0.5;
 
       if (dHorse < fDist && spec.temperament !== 'ambient') {
         if (agent.state !== 'flee') {

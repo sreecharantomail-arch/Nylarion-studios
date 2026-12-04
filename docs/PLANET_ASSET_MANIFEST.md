@@ -99,3 +99,14 @@ All 22 wildlife models below were verified visually in headless Chromium + check
   2. **True Forest Squirrel GLB:** Candidate flying-squirrel sheet failed geometry/texture checks; `forest_rabbit`, `forest_fox`, `forest_deer`, `forest_stag`, `forest_songbird`, `forest_butterfly`, and `forest_bee` populate Emerald Forest instead.
   3. **True Horned Mountain Goat GLB:** Candidate `oryx.glb` failed geometry checks; Quaternius `alpaca.glb` (`mountain_goat` Highland Cliff Grazer) + `mountain_lynx.glb` + `eagle.glb` + `raven.glb` populate Highland Peaks meanwhile.
 
+---
+
+## Stage 3D Explorer Character GLB (`public/models/knight_explorer.glb`)
+
+Verified in Chromium alongside the preserved Nylarion horse (`steedScale = 1.05`).
+
+| File | Source Collection | License | Size | Rig & Verified Clips |
+| :--- | :--- | :--- | ---: | :--- |
+| `knight_explorer.glb` | Quaternius Animated Knight Pack (`single_knight_pack/KnightCharacter.glb`) | CC0 1.0 | 383.8 KB (`393,060 B`) | `31`-bone `HumanArmature`, `+Z` facing, grounded feet (`-0.003 m`), `Idle`, `Walking`, `Run`, `Jump`, `Roll`, `Idle_swordRight` (world scale `0.315` → `~1.74 m`) |
+
+

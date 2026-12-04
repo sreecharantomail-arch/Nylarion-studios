@@ -1081,3 +1081,132 @@ export function samplePropCellPlacements(
 
   return { placements, obstacles };
 }
+
+const _sphPush = new THREE.Vector3();
+const _sphProbe = new THREE.Vector3();
+
+/** Refresh local spatial obstacle slice (~145 m radius) only when traveler moves > 55 m. */
+export function refreshSphericalObstacleCache(
+  dir: THREE.Vector3,
+  macroObstacles: PlanetObstacle[],
+  cache: { dir: THREE.Vector3; obs: PlanetObstacle[] },
+  cellRadiusMeters = 145
+): PlanetObstacle[] {
+  if (cache.obs.length === 0 || cache.dir.distanceTo(dir) > 55 / PLANET_SEA_RADIUS) {
+    const nearbyCells = getActivePropCells(dir, cellRadiusMeters);
+    const obs: PlanetObstacle[] = [];
+    const localChordCutoff = 220 / PLANET_SEA_RADIUS;
+    for (let i = 0; i < macroObstacles.length; i++) {
+      if (macroObstacles[i].dir.distanceTo(dir) < localChordCutoff) {
+        obs.push(macroObstacles[i]);
+      }
+    }
+    for (const c of nearbyCells) {
+      obs.push(...samplePropCellPlacements(c, 1.0).obstacles);
+    }
+    cache.dir.copy(dir);
+    cache.obs = obs;
+  }
+  return cache.obs;
+}
+
+/** Resolve S^2 obstacle overlaps, sliding smoothly along obstacle circumferences. */
+export function resolveSphericalObstacles(
+  nextDir: THREE.Vector3,
+  obstacles: PlanetObstacle[],
+  airOffset: number,
+  extraPaddingMeters = 0
+): { collided: boolean; jumpableNearby: boolean } {
+  const padAng = extraPaddingMeters / PLANET_SEA_RADIUS;
+  let collided = false;
+  let jumpableNearby = false;
+
+  for (let i = 0; i < obstacles.length; i++) {
+    const obs = obstacles[i];
+    const effRadius = obs.arcRadius + padAng;
+    const chordDist = nextDir.distanceTo(obs.dir);
+    if (obs.jumpable && chordDist < effRadius + 3.5 / PLANET_SEA_RADIUS) {
+      jumpableNearby = true;
+    }
+    if (chordDist < effRadius) {
+      if (obs.jumpable && airOffset > 0.35) continue;
+      collided = true;
+      _sphPush.copy(nextDir).sub(obs.dir);
+      _sphPush.addScaledVector(nextDir, -_sphPush.dot(nextDir));
+      if (_sphPush.lengthSq() > 1e-10) {
+        _sphPush.normalize();
+        nextDir.copy(obs.dir).addScaledVector(_sphPush, effRadius).normalize();
+      }
+    }
+  }
+  return { collided, jumpableNearby };
+}
+
+/** Check whether next step approaches a sustained sheer cliff wall rather than a brief crest. */
+export function isSustainedSphericalCliff(
+  dir: THREE.Vector3,
+  moveDir: THREE.Vector3,
+  curHeight: number,
+  nextDir: THREE.Vector3,
+  nextSlopeNorm: THREE.Vector3,
+  maxSlopeDeg = 55.0,
+  sustainedGradeThreshold = 1.12
+): boolean {
+  const slopeDeg =
+    (Math.acos(Math.max(-1, Math.min(1, nextDir.dot(nextSlopeNorm)))) * 180) / Math.PI;
+  const climbSin = -moveDir.dot(nextSlopeNorm);
+  if (slopeDeg > maxSlopeDeg && climbSin > 0.25) {
+    _sphProbe
+      .copy(dir)
+      .addScaledVector(moveDir, 6.0 / PLANET_SEA_RADIUS)
+      .normalize();
+    const probeSurf = samplePlanetSurface(_sphProbe.x, _sphProbe.y, _sphProbe.z);
+    return (probeSurf.height - curHeight) / 6.0 > sustainedGradeThreshold;
+  }
+  return false;
+}
+
+/** Select a safe dry dismount point beside the horse clear of obstacles and water. */
+export function findSafeDismountDir(
+  horseDir: THREE.Vector3,
+  horseFwd: THREE.Vector3,
+  obstacles: PlanetObstacle[],
+  minHeight = -0.55
+): THREE.Vector3 {
+  const up = horseDir.clone().normalize();
+  const fwd = horseFwd.clone().addScaledVector(up, -horseFwd.dot(up)).normalize();
+  const left = new THREE.Vector3().crossVectors(up, fwd).normalize();
+
+  const offsets: Array<[number, number]> = [
+    [1.65, 0.15],
+    [-1.65, 0.15],
+    [1.45, -1.6],
+    [-1.45, -1.6],
+    [0, -2.1],
+    [2.3, 0.5],
+  ];
+
+  for (const [lOff, fOff] of offsets) {
+    const cand = up
+      .clone()
+      .addScaledVector(left, lOff / PLANET_SEA_RADIUS)
+      .addScaledVector(fwd, fOff / PLANET_SEA_RADIUS)
+      .normalize();
+    const surf = samplePlanetSurface(cand.x, cand.y, cand.z);
+    if (surf.height < minHeight) continue;
+    let blocked = false;
+    for (let i = 0; i < obstacles.length; i++) {
+      if (cand.distanceTo(obstacles[i].dir) < obstacles[i].arcRadius + 0.45 / PLANET_SEA_RADIUS) {
+        blocked = true;
+        break;
+      }
+    }
+    if (!blocked) return cand;
+  }
+
+  return up
+    .clone()
+    .addScaledVector(left, 1.55 / PLANET_SEA_RADIUS)
+    .normalize();
+}
+

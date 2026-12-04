@@ -168,6 +168,77 @@ try {
     { polling: 150, timeout: 20000 }
   );
 
+  // Stage 3D Regression: Dismount on-foot explorer on open Royal Meadow, run/jump, whistle follow, care treat, and remount
+  await page.getByRole('button', { name: /Emerald Forest & Royal Lands/i }).first().click();
+  await page.waitForFunction(() => Boolean(window.__NYLARION_PLANET_DEBUG__?.explorerReady), null, {
+    polling: 150,
+    timeout: 25000,
+  });
+  await page.getByRole('button', { name: /Ride Planet/i }).click();
+  await page.waitForSelector('[data-testid="explore-overlay"]', { timeout: 10000 });
+
+  await page.keyboard.press('KeyE');
+  await page.waitForFunction(() => window.__NYLARION_PLANET_DEBUG__?.mounted === false, null, {
+    polling: 120,
+    timeout: 15000,
+  });
+  const dismountDbg = await page.evaluate(() => window.__NYLARION_PLANET_DEBUG__);
+  assert.ok(dismountDbg.horseToPlayerDistM >= 0.8 && dismountDbg.horseToPlayerDistM <= 3.5);
+
+  await page.keyboard.down('ShiftLeft');
+  await page.keyboard.down('KeyW');
+  await page.waitForFunction(() => (window.__NYLARION_PLANET_DEBUG__?.horseToPlayerDistM || 0) >= 4.2, null, {
+    polling: 150,
+    timeout: 35000,
+  });
+  await page.keyboard.up('KeyW');
+  await page.keyboard.up('ShiftLeft');
+
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => (window.__NYLARION_PLANET_DEBUG__?.playerAirOffset || 0) > 0.05, null, {
+    polling: 50,
+    timeout: 15000,
+  });
+  await page.waitForFunction(() => (window.__NYLARION_PLANET_DEBUG__?.playerAirOffset || 0) === 0, null, {
+    polling: 100,
+    timeout: 15000,
+  });
+
+  await page.keyboard.press('KeyV');
+  await page.waitForFunction(() => Boolean(window.__NYLARION_PLANET_DEBUG__?.horseFollowActive), null, {
+    polling: 120,
+    timeout: 15000,
+  });
+  await page.waitForFunction(
+    () => {
+      const d = window.__NYLARION_PLANET_DEBUG__;
+      return Boolean(d && !d.horseFollowActive && d.horseToPlayerDistM <= 4.0);
+    },
+    null,
+    { polling: 200, timeout: 65000 }
+  );
+
+  await page.keyboard.press('KeyF');
+  await page.waitForFunction(() => (window.__NYLARION_PLANET_DEBUG__?.treatCount || 0) >= 1, null, {
+    polling: 120,
+    timeout: 15000,
+  });
+
+  const preRemountHorse = await page.evaluate(() => window.__NYLARION_PLANET_DEBUG__.horsePosM);
+  await page.keyboard.press('KeyE');
+  await page.waitForFunction(() => window.__NYLARION_PLANET_DEBUG__?.mounted === true, null, {
+    polling: 120,
+    timeout: 15000,
+  });
+  const postRemountHorse = await page.evaluate(() => window.__NYLARION_PLANET_DEBUG__.horsePosM);
+  const remountDelta = Math.hypot(
+    postRemountHorse[0] - preRemountHorse[0],
+    postRemountHorse[1] - preRemountHorse[1],
+    postRemountHorse[2] - preRemountHorse[2]
+  );
+  assert.ok(remountDelta < 0.5, `Remount shifted horse unexpectedly: ${remountDelta}m`);
+  await page.getByRole('button', { name: /Exit Explore/i }).click();
+
   // Verify back navigation to completed Forest & Citadels realm preserves existing horse
   await page.getByRole('link', { name: 'Forest & Citadels', exact: true }).click();
   await page.waitForURL('**/universe');
