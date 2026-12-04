@@ -36,6 +36,12 @@ import {
   type HorseLiveTransform,
 } from './RiggedWhiteHorse';
 import { useExploreKeyboard } from './useExploreKeyboard';
+import { MobileRotateOverlay } from '../components/ui/MobileRotateOverlay';
+import {
+  tryLockLandscapeOrientation,
+  useGameplayScrollAndZoomLock,
+  useMobileOrientation,
+} from '../hooks/useMobileOrientation';
 
 interface ExploreCameraState {
   yawOffset: number;
@@ -222,7 +228,8 @@ interface RealmSceneProps {
 export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onEnterStudio }) => {
   const navigate = useNavigate();
   const { quality, reducedMotion, activeChapter, setActiveChapter, guideOpen } = useStudio();
-  const { playChime, playHoofStep } = useStudioAudio();
+  const { playChime, playHoofStep, muted, toggleMute } = useStudioAudio();
+  const { isMobileDevice, isPortrait, isLandscape } = useMobileOrientation();
 
   const [webglReady] = useState(hasWebGLSupport);
   const [introDismissed, setIntroDismissed] = useState(false);
@@ -299,15 +306,29 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
     jumpableNearby: false,
   });
 
+  const blockedByPortrait = isMobileDevice && isPortrait && (!compactHero || exploreMode);
+  const mobileFullscreenExplore = isMobileDevice && isLandscape && exploreMode;
+  useGameplayScrollAndZoomLock(blockedByPortrait || mobileFullscreenExplore);
+
+  useEffect(() => {
+    if (!blockedByPortrait) return;
+    dragPointerRef.current = null;
+    exploreInputRef.current.forward = 0;
+    exploreInputRef.current.turn = 0;
+    exploreInputRef.current.sprint = false;
+    exploreInputRef.current.walk = false;
+    exploreInputRef.current.jumpQueued = false;
+  }, [blockedByPortrait]);
+
   // Keyboard listener for WASD / Arrows / Shift / Space / Escape in Explore Mode
-  useExploreKeyboard(exploreMode, guideOpen, exploreInputRef, () => setExploreMode(false));
+  useExploreKeyboard(exploreMode && !blockedByPortrait, guideOpen, exploreInputRef, () => setExploreMode(false));
 
   const activeGait = manualGait || chapterConfig.defaultGait;
   const targetHorsePos: [number, number] = selectedMarker
     ? [selectedMarker.position[0] * 0.65, selectedMarker.position[2] + 2.4]
     : chapterConfig.horsePos;
 
-  const paused = !inViewport || tabHidden || reducedMotion || guideOpen;
+  const paused = !inViewport || tabHidden || reducedMotion || guideOpen || blockedByPortrait;
 
   const handleEnterExploreMode = () => {
     setIntroDismissed(true);
@@ -316,6 +337,7 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
     setSelectedMarker(null);
     setManualGait(null);
     exploreCamRef.current = { yawOffset: 0, pitch: 0.24, distance: 6.4, lastDragMs: 0 };
+    tryLockLandscapeOrientation();
     setExploreMode(true);
     playChime(1.24);
   };
@@ -342,18 +364,22 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
     onEnterStudio?.();
   };
 
-  const heightClass = compactHero ? 'min-h-[84vh]' : 'min-h-[88vh]';
+  const heightClass = compactHero
+    ? 'min-h-[84vh]'
+    : isMobileDevice && isLandscape
+      ? 'min-h-[calc(100dvh-4rem)]'
+      : 'min-h-[88vh]';
 
   return (
     <section
       ref={containerRef}
       aria-label="Nylarion 3D Fantasy Realm"
       onPointerDown={(e) => {
-        if (!exploreMode || !(e.target instanceof HTMLCanvasElement)) return;
+        if (blockedByPortrait || !exploreMode || !(e.target instanceof HTMLCanvasElement)) return;
         dragPointerRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
       }}
       onPointerMove={(e) => {
-        if (!exploreMode || !dragPointerRef.current || dragPointerRef.current.id !== e.pointerId) return;
+        if (blockedByPortrait || !exploreMode || !dragPointerRef.current || dragPointerRef.current.id !== e.pointerId) return;
         const dx = e.clientX - dragPointerRef.current.x;
         const dy = e.clientY - dragPointerRef.current.y;
         dragPointerRef.current.x = e.clientX;
@@ -372,11 +398,15 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
         dragPointerRef.current = null;
       }}
       onWheel={(e) => {
-        if (!exploreMode || !(e.target instanceof HTMLCanvasElement)) return;
+        if (blockedByPortrait || !exploreMode || !(e.target instanceof HTMLCanvasElement)) return;
         const cam = exploreCamRef.current;
         cam.distance = THREE.MathUtils.clamp(cam.distance + e.deltaY * 0.005, 4.0, 12.5);
       }}
-      className={`relative w-full ${heightClass} overflow-hidden border-b border-cyan-electric/20 bg-obsidian ${exploreMode ? 'cursor-grab active:cursor-grabbing' : ''}`}
+      className={
+        mobileFullscreenExplore
+          ? 'fixed inset-0 z-[60] w-screen h-[100dvh] overflow-hidden bg-obsidian ny-game-surface'
+          : `relative w-full ${heightClass} overflow-hidden border-b border-cyan-electric/20 bg-obsidian ${exploreMode ? 'cursor-grab active:cursor-grabbing' : ''} ${isMobileDevice ? 'ny-game-surface' : ''}`
+      }
     >
       {/* 3D Canvas OR Reduced-Motion / Non-WebGL Concept Showcase */}
       {webglReady && !reducedMotion ? (
@@ -470,34 +500,47 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
 
       {/* Player Riding Explore Controls & Touch Virtual Joystick / Sprint / Jump */}
       <ExploreControlsOverlay
-        active={exploreMode}
+        active={exploreMode && !blockedByPortrait}
         liveTransformRef={horseLiveRef}
         exploreInputRef={exploreInputRef}
         onExit={handleExitExploreMode}
+        fullViewportMobile={mobileFullscreenExplore}
+        audioMuted={muted}
+        onToggleAudio={toggleMute}
       />
 
       {/* Top Overlay: Chapter Info & Asset Integrity Indicator */}
-      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 pt-6 flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4 pointer-events-none">
+      <div
+        style={
+          isMobileDevice
+            ? {
+                paddingLeft: 'max(0.75rem, env(safe-area-inset-left))',
+                paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
+              }
+            : undefined
+        }
+        className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 pt-6 [@media(max-height:520px)]:pt-2 flex flex-col md:flex-row [@media(max-height:520px)]:flex-row md:items-start md:justify-between gap-4 [@media(max-height:520px)]:gap-2.5 pointer-events-none"
+      >
         {!exploreMode ? (
-          <div className="pointer-events-auto max-w-xl ny-panel rounded-2xl p-5 backdrop-blur-md">
-            <div className="flex flex-wrap items-center gap-2 mb-2">
+          <div className="pointer-events-auto max-w-xl [@media(max-height:520px)]:max-w-md ny-panel rounded-2xl p-5 [@media(max-height:520px)]:p-2.5 backdrop-blur-md">
+            <div className="flex flex-wrap items-center gap-2 mb-2 [@media(max-height:520px)]:mb-1">
               <span className="px-2.5 py-0.5 rounded-full bg-gold/15 border border-gold/40 font-sub text-[11px] font-bold tracking-[0.22em] uppercase text-gold">
                 Chapter {chapterConfig.roman} / VII
               </span>
-              <span className="font-sub text-xs tracking-[0.18em] uppercase text-cyan-mist">
+              <span className="font-sub text-xs tracking-[0.18em] uppercase text-cyan-mist [@media(max-height:520px)]:hidden">
                 {chapterConfig.subtitle}
               </span>
             </div>
-            <h1 className="font-display text-2xl sm:text-4xl font-bold ny-heading-gradient tracking-wide min-h-[2.25rem] sm:min-h-[2.5rem]">
+            <h1 className="font-display text-2xl sm:text-4xl [@media(max-height:520px)]:text-lg [@media(max-height:520px)]:min-h-0 font-bold ny-heading-gradient tracking-wide min-h-[2.25rem] sm:min-h-[2.5rem]">
               {activeChapter === 1 && !introDismissed ? 'Nylarion Studios' : chapterConfig.name}
             </h1>
-            <p className="mt-2 text-sm text-slate-300 leading-relaxed min-h-[4.2rem]">
+            <p className="mt-2 text-sm text-slate-300 leading-relaxed min-h-[4.2rem] [@media(max-height:520px)]:hidden">
               {activeChapter === 1 && !introDismissed
                 ? 'Play Beyond Reality. Enter an independent fantasy game-development realm crafted around imagination, engineering precision, and living worlds.'
                 : chapterConfig.description}
             </p>
 
-            <div className="mt-4 flex flex-wrap gap-2">
+            <div className="mt-4 [@media(max-height:520px)]:mt-2 flex flex-wrap gap-2 [@media(max-height:520px)]:gap-1.5">
               {!introDismissed && activeChapter === 1 ? (
                 <>
                   <button
@@ -591,7 +634,7 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
 
         {/* Right HUD: Skeletal Gait Animation State Switcher + Transparent Asset Status */}
         <div
-          className={`pointer-events-auto ny-panel rounded-2xl p-4 w-full lg:w-80 backdrop-blur-md space-y-3 lg:ml-auto ${
+          className={`pointer-events-auto ny-panel rounded-2xl p-4 [@media(max-height:520px)]:p-2.5 w-full md:w-72 lg:w-80 backdrop-blur-md space-y-3 [@media(max-height:520px)]:space-y-1.5 md:ml-auto ${
             exploreMode ? 'hidden' : ''
           }`}
         >
@@ -634,7 +677,7 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
           </div>
 
           {assetReport.source === 'preview' && (
-            <p className="text-[11px] text-slate-400 leading-snug flex items-start gap-1.5 border-t border-slate-800/80 pt-2">
+            <p className="text-[11px] text-slate-400 leading-snug flex items-start gap-1.5 border-t border-slate-800/80 pt-2 [@media(max-height:520px)]:hidden">
               <ShieldAlert className="w-3.5 h-3.5 text-gold shrink-0 mt-0.5" />
               <span>
                 Using auto-rigged preview GLB (20-bone AnimationMixer from Tripo mesh). Drop artist-rigged Blender GLB at{' '}
@@ -676,11 +719,19 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
 
       {/* Bottom Chapter Rail */}
       <div
-        className={`absolute bottom-4 inset-x-0 z-10 px-4 sm:px-6 ${
+        style={
+          isMobileDevice
+            ? {
+                paddingLeft: 'max(0.75rem, env(safe-area-inset-left))',
+                paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
+              }
+            : undefined
+        }
+        className={`absolute bottom-4 [@media(max-height:520px)]:bottom-2 inset-x-0 z-10 px-4 sm:px-6 ${
           exploreMode ? 'hidden lg:block [@media(max-height:500px)]:hidden' : ''
         }`}
       >
-        <div className="max-w-7xl mx-auto ny-panel rounded-2xl p-2 sm:p-2.5 backdrop-blur-md grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 sm:gap-2">
+        <div className="max-w-7xl mx-auto ny-panel rounded-2xl p-2 [@media(max-height:520px)]:p-1.5 sm:p-2.5 backdrop-blur-md grid grid-cols-2 sm:grid-cols-4 [@media(max-height:520px)]:flex [@media(max-height:520px)]:overflow-x-auto lg:grid lg:grid-cols-7 gap-1.5 sm:gap-2">
           {([1, 2, 3, 4, 5, 6, 7] as ChapterId[]).map((id) => {
             const c = CHAPTERS[id];
             const active = activeChapter === id;
@@ -693,7 +744,7 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
                   setIntroDismissed(true);
                   handleSelectChapter(id);
                 }}
-                className={`text-left px-2.5 py-2 rounded-xl border transition ${
+                className={`text-left shrink-0 [@media(max-height:520px)]:min-w-[132px] lg:min-w-0 px-2.5 py-2 [@media(max-height:520px)]:py-1.5 rounded-xl border transition ${
                   active
                     ? 'bg-gradient-to-r from-sapphire/50 to-cyan-electric/20 border-cyan-electric/60 text-white'
                     : 'bg-midnight/60 border-slate-800/80 text-slate-400 hover:text-slate-200 hover:border-slate-600'
@@ -710,6 +761,8 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
           })}
         </div>
       </div>
+
+      <MobileRotateOverlay visible={blockedByPortrait} />
     </section>
   );
 };

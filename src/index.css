@@ -63,3 +63,30 @@
   background: linear-gradient(90deg, transparent, rgba(0, 232, 255, 0.35), rgba(226, 184, 87, 0.4), transparent);
 }
 
+@keyframes ny-rotate-phone {
+  0%,
+  18% {
+    transform: rotate(0deg);
+  }
+  42%,
+  68% {
+    transform: rotate(-90deg);
+  }
+  88%,
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+.ny-rotate-phone-anim {
+  animation: ny-rotate-phone 2.8s cubic-bezier(0.45, 0.05, 0.25, 1) infinite;
+}
+
+.ny-game-surface {
+  overscroll-behavior: none;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+

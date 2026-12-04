@@ -236,7 +236,7 @@ export const NylarionGuide: React.FC = () => {
         type="button"
         onClick={() => setGuideOpen(!guideOpen)}
         aria-label={guideOpen ? 'Close Nylarion AI Studio Guide' : 'Open Nylarion AI Studio Guide'}
-        className="fixed bottom-5 right-5 z-40 h-14 px-4 rounded-full bg-gradient-to-r from-midnight via-sapphire-deep to-abyss border border-cyan-electric/60 text-white shadow-cyan hover:border-gold hover:scale-[1.03] transition flex items-center gap-2.5"
+        className="fixed bottom-5 right-5 z-40 h-14 px-4 rounded-full bg-gradient-to-r from-midnight via-sapphire-deep to-abyss border border-cyan-electric/60 text-white shadow-cyan hover:border-gold hover:scale-[1.03] transition flex [@media(max-height:520px)]:hidden items-center gap-2.5"
       >
         <span className="relative flex h-8 w-8 items-center justify-center rounded-full bg-cyan-electric/15 border border-cyan-electric/50">
           <img src="/assets/brand/nylarion-emblem.png" alt="" className="w-5 h-5 object-contain" />
@@ -251,7 +251,7 @@ export const NylarionGuide: React.FC = () => {
         <aside
           role="dialog"
           aria-label="Nylarion AI Studio Guide"
-          className="fixed bottom-20 right-4 sm:right-6 z-50 w-[calc(100vw-2rem)] sm:w-[430px] h-[min(590px,calc(100vh-7rem))] ny-panel-gold rounded-3xl flex flex-col overflow-hidden backdrop-blur-xl"
+          className="fixed bottom-20 [@media(max-height:520px)]:bottom-3 right-4 sm:right-6 z-50 w-[calc(100vw-2rem)] sm:w-[430px] h-[min(590px,calc(100vh-7rem))] [@media(max-height:520px)]:h-[calc(100dvh-4.8rem)] ny-panel-gold rounded-3xl flex flex-col overflow-hidden backdrop-blur-xl"
         >
           {/* Header */}
           <div className="px-4 py-3.5 border-b border-cyan-electric/15 flex items-center justify-between gap-2 bg-obsidian/60">

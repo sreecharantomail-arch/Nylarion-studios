@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Camera, Compass, Gamepad2, Heart, LogOut, Sparkles, Volume2, Zap } from 'lucide-react';
+import { ArrowUp, Camera, Compass, Gamepad2, Heart, LogOut, Sparkles, Volume2, VolumeX, Zap } from 'lucide-react';
 import type { HorseGait } from '../chapters/chapterConfigs';
 import type { ExploreControlInput, HorseLiveTransform } from '../RiggedWhiteHorse';
 import { getAreaInfoAtPosition } from './forestTerrain';
@@ -29,6 +29,9 @@ interface Props {
   onGroomHorse?: () => void;
   onWorldInteract?: () => void;
   onToggleAtlas?: () => void;
+  fullViewportMobile?: boolean;
+  audioMuted?: boolean;
+  onToggleAudio?: () => void;
 }
 
 interface TelemetrySnapshot {
@@ -64,6 +67,9 @@ export const ExploreControlsOverlay: React.FC<Props> = ({
   onGroomHorse,
   onWorldInteract,
   onToggleAtlas,
+  fullViewportMobile = false,
+  audioMuted,
+  onToggleAudio,
 }) => {
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>({
     speedKmh: 0,
@@ -155,10 +161,20 @@ export const ExploreControlsOverlay: React.FC<Props> = ({
   return (
     <div
       data-testid="explore-overlay"
-      className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-3 sm:p-6 [@media(max-height:500px)]:p-2"
+      style={{
+        paddingTop: 'max(0.5rem, env(safe-area-inset-top))',
+        paddingBottom: fullViewportMobile ? 'max(0.65rem, env(safe-area-inset-bottom))' : undefined,
+        paddingLeft: 'max(0.75rem, env(safe-area-inset-left))',
+        paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
+      }}
+      className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-3 sm:p-6 [@media(max-height:500px)]:p-2 ny-game-surface"
     >
       {/* Compact Riding / On-Foot HUD Banner */}
-      <div className="flex flex-wrap items-start justify-between gap-2 pt-14 sm:pt-0 [@media(max-height:500px)]:pt-0">
+      <div
+        className={`flex flex-wrap items-start justify-between gap-2 ${
+          fullViewportMobile ? 'pt-0' : 'pt-14 sm:pt-0 [@media(max-height:500px)]:pt-0'
+        }`}
+      >
         <div className="pointer-events-auto ny-panel rounded-xl px-3 sm:px-4 py-2 [@media(max-height:500px)]:py-1 [@media(max-height:500px)]:px-2.5 backdrop-blur-md flex flex-wrap items-center gap-2 sm:gap-3 border border-gold/40">
           <div>
             <span className="block font-sub text-[10px] [@media(max-height:500px)]:text-[9px] tracking-[0.2em] uppercase text-gold">
@@ -198,6 +214,16 @@ export const ExploreControlsOverlay: React.FC<Props> = ({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2">
+            {fullViewportMobile && onToggleAudio && (
+              <button
+                type="button"
+                onClick={onToggleAudio}
+                aria-label={audioMuted ? 'Unmute game audio' : 'Mute game audio'}
+                className="px-2 py-1 rounded-lg text-[10px] font-sub font-semibold uppercase tracking-wider border border-cyan-electric/45 bg-midnight/85 text-cyan-mist flex items-center justify-center transition touch-manipulation"
+              >
+                {audioMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+              </button>
+            )}
             {onToggleAtlas && (
               <button
                 type="button"
@@ -261,7 +287,11 @@ export const ExploreControlsOverlay: React.FC<Props> = ({
       </div>
 
       {/* Bottom Controls: Virtual Joystick / Sprint / Jump (Mobile & Touch) + Compact Key Guide (Desktop) */}
-      <div className="flex items-end justify-between gap-3 pb-20 sm:pb-24 [@media(max-height:500px)]:pb-[5.4rem]">
+      <div
+        className={`flex items-end justify-between gap-3 ${
+          fullViewportMobile ? 'pb-0.5' : 'pb-20 sm:pb-24 [@media(max-height:500px)]:pb-[5.4rem]'
+        }`}
+      >
         {showTouchPad ? (
           <>
             {/* Virtual Movement Joystick */}

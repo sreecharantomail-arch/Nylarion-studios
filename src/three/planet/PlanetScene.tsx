@@ -57,6 +57,12 @@ import {
 } from './planetDiscovery';
 import { DiscoveryMonumentsLayer } from './DiscoveryMonumentsLayer';
 import { WorldAtlasModal } from './WorldAtlasModal';
+import { MobileRotateOverlay } from '../../components/ui/MobileRotateOverlay';
+import {
+  tryLockLandscapeOrientation,
+  useGameplayScrollAndZoomLock,
+  useMobileOrientation,
+} from '../../hooks/useMobileOrientation';
 import { PLANET_QUALITY_PROFILES } from './planetQuality';
 import { PlanetTerrainMesh } from './PlanetTerrainMesh';
 import { SphericalOceanMesh } from './SphericalOceanMesh';
@@ -758,8 +764,10 @@ function PlanetCastlesBundle({
 
 export const PlanetScene: React.FC = () => {
   const { quality, reducedMotion, guideOpen } = useStudio();
-  const { playChime, playHoofStep, playHorseVoiceCue, playThunder, playWildlifeCue, setEnvironmentState } =
+  const { playChime, playHoofStep, playHorseVoiceCue, playThunder, playWildlifeCue, setEnvironmentState, muted, toggleMute } =
     useStudioAudio();
+  const { isMobileDevice, isPortrait, isLandscape } = useMobileOrientation();
+  const blockedByPortrait = isMobileDevice && isPortrait;
 
   const [region, setRegion] = useState<PlanetRegionId>('forest-royal');
   const [orbitGlobe, setOrbitGlobe] = useState(false);
@@ -1202,7 +1210,20 @@ export const PlanetScene: React.FC = () => {
     }
   };
 
-  useExploreKeyboard(exploreMode, guideOpen || atlasOpen, exploreInputRef, () => {
+  const mobileFullscreenExplore = isMobileDevice && isLandscape && exploreMode && !orbitGlobe;
+  useGameplayScrollAndZoomLock(blockedByPortrait || mobileFullscreenExplore);
+
+  useEffect(() => {
+    if (!blockedByPortrait) return;
+    dragRef.current = null;
+    exploreInputRef.current.forward = 0;
+    exploreInputRef.current.turn = 0;
+    exploreInputRef.current.sprint = false;
+    exploreInputRef.current.walk = false;
+    exploreInputRef.current.jumpQueued = false;
+  }, [blockedByPortrait]);
+
+  useExploreKeyboard(exploreMode && !blockedByPortrait, guideOpen || atlasOpen, exploreInputRef, () => {
     setMounted(true);
     setExploreMode(false);
   }, {
@@ -1215,7 +1236,7 @@ export const PlanetScene: React.FC = () => {
   });
 
   const cfg = PLANET_REGIONS[region];
-  const paused = tabHidden || reducedMotion || guideOpen || atlasOpen;
+  const paused = tabHidden || reducedMotion || guideOpen || atlasOpen || blockedByPortrait;
 
   useEffect(() => {
     const win = window as unknown as {
@@ -1280,6 +1301,7 @@ export const PlanetScene: React.FC = () => {
     setMounted(true);
     setCameraMode('follow');
     camStateRef.current = { yawOffset: 0, pitch: 0.25, distance: 7.4, lastDragMs: 0, lastManualZoomMs: 0 };
+    tryLockLandscapeOrientation();
     setExploreMode(true);
     playChime(1.22);
   };
@@ -1307,11 +1329,11 @@ export const PlanetScene: React.FC = () => {
       ref={containerSectionRef}
       aria-label="Nylarion Spherical 3D Fantasy Planet"
       onPointerDown={(e) => {
-        if (orbitGlobe || !(e.target instanceof HTMLCanvasElement)) return;
+        if (blockedByPortrait || orbitGlobe || !(e.target instanceof HTMLCanvasElement)) return;
         dragRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
       }}
       onPointerMove={(e) => {
-        if (orbitGlobe || !dragRef.current || dragRef.current.id !== e.pointerId) return;
+        if (blockedByPortrait || orbitGlobe || !dragRef.current || dragRef.current.id !== e.pointerId) return;
         const dx = e.clientX - dragRef.current.x;
         const dy = e.clientY - dragRef.current.y;
         dragRef.current.x = e.clientX;
@@ -1323,7 +1345,14 @@ export const PlanetScene: React.FC = () => {
       onPointerUp={(e) => {
         if (dragRef.current?.id === e.pointerId) dragRef.current = null;
       }}
-      className="relative w-full min-h-[88vh] overflow-hidden border-b border-cyan-electric/20 bg-obsidian"
+      onPointerCancel={() => {
+        dragRef.current = null;
+      }}
+      className={
+        mobileFullscreenExplore
+          ? 'fixed inset-0 z-[60] w-screen h-[100dvh] overflow-hidden bg-obsidian ny-game-surface'
+          : `relative w-full ${isMobileDevice && isLandscape ? 'min-h-[calc(100dvh-4rem)]' : 'min-h-[88vh]'} overflow-hidden border-b border-cyan-electric/20 bg-obsidian ${isMobileDevice ? 'ny-game-surface' : ''}`
+      }
     >
       {!reducedMotion && (() => {
         const qProf = PLANET_QUALITY_PROFILES[quality];
@@ -1646,7 +1675,10 @@ export const PlanetScene: React.FC = () => {
 
       {/* Reused Player Explore HUD & Mobile Virtual Touch Joystick */}
       <ExploreControlsOverlay
-        active={exploreMode}
+        active={exploreMode && !blockedByPortrait}
+        fullViewportMobile={mobileFullscreenExplore}
+        audioMuted={muted}
+        onToggleAudio={toggleMute}
         liveTransformRef={overlayTransformProxyRef}
         exploreInputRef={exploreInputRef}
         onExit={() => {
@@ -1707,7 +1739,17 @@ export const PlanetScene: React.FC = () => {
       />
 
       {/* Top HUD Cards */}
-      <div className="relative z-10 max-w-7xl mx-auto px-3 sm:px-6 pt-3 sm:pt-6 [@media(max-height:500px)]:pt-1.5 flex flex-col md:flex-row md:items-start md:justify-between gap-2.5 sm:gap-4 pointer-events-none">
+      <div
+        style={
+          isMobileDevice
+            ? {
+                paddingLeft: 'max(0.75rem, env(safe-area-inset-left))',
+                paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
+              }
+            : undefined
+        }
+        className="relative z-10 max-w-7xl mx-auto px-3 sm:px-6 pt-3 sm:pt-6 [@media(max-height:500px)]:pt-1.5 flex flex-col md:flex-row [@media(max-height:500px)]:flex-row md:items-start md:justify-between gap-2.5 sm:gap-4 pointer-events-none"
+      >
         {!exploreMode ? (
           <div className="pointer-events-auto max-w-md lg:max-w-xl ny-panel rounded-2xl p-3 sm:p-5 [@media(max-height:500px)]:p-2.5 backdrop-blur-md">
             <div className="flex flex-wrap items-center gap-2 mb-1.5 sm:mb-2 [@media(max-height:500px)]:mb-1">
@@ -1734,7 +1776,7 @@ export const PlanetScene: React.FC = () => {
               <button
                 type="button"
                 onClick={enterExplore}
-                className="px-3.5 py-2 rounded-lg font-sub font-bold tracking-[0.14em] uppercase text-xs flex items-center gap-1.5 border bg-gold/15 text-gold border-gold/60 hover:bg-gold hover:text-obsidian transition"
+                className="px-3.5 py-2 [@media(max-height:500px)]:px-2.5 [@media(max-height:500px)]:py-1 [@media(max-height:500px)]:text-[10px] rounded-lg font-sub font-bold tracking-[0.14em] uppercase text-xs flex items-center gap-1.5 border bg-gold/15 text-gold border-gold/60 hover:bg-gold hover:text-obsidian transition"
               >
                 <Gamepad2 className="w-3.5 h-3.5" />
                 Ride Planet (WASD)
@@ -1746,7 +1788,7 @@ export const PlanetScene: React.FC = () => {
                   setOrbitGlobe((v) => !v);
                   playChime(1.06);
                 }}
-                className={`px-3.5 py-2 rounded-lg font-sub font-bold tracking-[0.14em] uppercase text-xs flex items-center gap-1.5 border transition ${
+                className={`px-3.5 py-2 [@media(max-height:500px)]:px-2.5 [@media(max-height:500px)]:py-1 [@media(max-height:500px)]:text-[10px] rounded-lg font-sub font-bold tracking-[0.14em] uppercase text-xs flex items-center gap-1.5 border transition ${
                   orbitGlobe
                     ? 'bg-cyan-electric text-obsidian border-cyan-mist'
                     : 'bg-midnight/80 text-cyan-mist border-cyan-electric/40 hover:bg-cyan-electric/10'
@@ -1761,7 +1803,7 @@ export const PlanetScene: React.FC = () => {
                   setExploreMode(false);
                   setGuidedTour((v) => !v);
                 }}
-                className={`px-3.5 py-2 rounded-lg font-sub font-bold tracking-[0.14em] uppercase text-xs flex items-center gap-1.5 border transition ${
+                className={`px-3.5 py-2 [@media(max-height:500px)]:px-2.5 [@media(max-height:500px)]:py-1 [@media(max-height:500px)]:text-[10px] rounded-lg font-sub font-bold tracking-[0.14em] uppercase text-xs flex items-center gap-1.5 border transition ${
                   guidedTour
                     ? 'bg-gold text-obsidian border-gold-bright'
                     : 'bg-midnight/80 text-gold border-gold/40 hover:bg-gold/10'
@@ -1774,14 +1816,14 @@ export const PlanetScene: React.FC = () => {
                 type="button"
                 onClick={() => setAtlasOpen(true)}
                 aria-label="Open World Atlas"
-                className="px-3.5 py-2 rounded-lg font-sub font-bold tracking-[0.14em] uppercase text-xs flex items-center gap-1.5 border bg-emerald-500/15 text-emerald-300 border-emerald-400/50 hover:bg-emerald-500/25 transition"
+                className="px-3.5 py-2 [@media(max-height:500px)]:px-2.5 [@media(max-height:500px)]:py-1 [@media(max-height:500px)]:text-[10px] rounded-lg font-sub font-bold tracking-[0.14em] uppercase text-xs flex items-center gap-1.5 border bg-emerald-500/15 text-emerald-300 border-emerald-400/50 hover:bg-emerald-500/25 transition"
               >
                 <Compass className="w-3.5 h-3.5" />
                 Atlas ({discoveredIds.length}/{WORLD_DISCOVERY_LANDMARKS.length})
               </button>
               <Link
                 to="/universe"
-                className="px-3.5 py-2 rounded-lg font-sub font-semibold tracking-[0.14em] uppercase text-xs flex items-center gap-1.5 border border-slate-700 bg-midnight/80 text-slate-200 hover:border-cyan-electric/50 transition"
+                className="px-3.5 py-2 [@media(max-height:500px)]:px-2.5 [@media(max-height:500px)]:py-1 [@media(max-height:500px)]:text-[10px] rounded-lg font-sub font-semibold tracking-[0.14em] uppercase text-xs flex items-center gap-1.5 border border-slate-700 bg-midnight/80 text-slate-200 hover:border-cyan-electric/50 transition"
               >
                 <Trees className="w-3.5 h-3.5 text-emerald-400" />
                 Forest &amp; Citadels
@@ -1950,8 +1992,16 @@ export const PlanetScene: React.FC = () => {
 
       {/* Bottom 5-Continent Planetary Rail */}
       <div
-        className={`absolute bottom-3 sm:bottom-4 inset-x-0 z-10 px-3 sm:px-6 ${
-          exploreMode ? '[@media(max-height:500px)]:hidden' : ''
+        style={
+          isMobileDevice
+            ? {
+                paddingLeft: 'max(0.75rem, env(safe-area-inset-left))',
+                paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
+              }
+            : undefined
+        }
+        className={`absolute bottom-3 sm:bottom-4 [@media(max-height:500px)]:bottom-2 inset-x-0 z-10 px-3 sm:px-6 ${
+          mobileFullscreenExplore ? 'hidden' : exploreMode ? '[@media(max-height:500px)]:hidden' : ''
         }`}
       >
         <div className="max-w-7xl mx-auto ny-panel rounded-2xl p-1.5 sm:p-2.5 backdrop-blur-md flex overflow-x-auto sm:grid sm:grid-cols-5 gap-1.5 sm:gap-2">
@@ -1985,6 +2035,8 @@ export const PlanetScene: React.FC = () => {
           })}
         </div>
       </div>
+
+      <MobileRotateOverlay visible={blockedByPortrait} />
     </section>
   );
 };

@@ -210,7 +210,7 @@ try {
 
   await desktopCtx.close();
 
-  // 2. Mobile Touchscreen Explore Mode verification (390x844, hasTouch: true)
+  // 2. Mobile Touchscreen Landscape-Only Verification (Portrait 390x844 blocked -> Landscape 844x390 playable)
   const mobileCtx = await browser.newContext({
     viewport: { width: 390, height: 844 },
     hasTouch: true,
@@ -227,7 +227,20 @@ try {
 
   await mPage.goto(`${baseUrl}/universe`, { waitUntil: 'domcontentloaded' });
   await mPage.waitForSelector('text=20 Bones Active', { timeout: 25000 });
-  await mPage.waitForTimeout(2500);
+  await mPage.waitForTimeout(1500);
+
+  // Confirm Portrait (390x844) blocks gameplay with dedicated Rotate Your Device screen
+  const rotateOverlay = mPage.locator('[data-testid="mobile-rotate-overlay"]');
+  await rotateOverlay.waitFor({ state: 'visible', timeout: 5000 });
+  const rotateText = await rotateOverlay.textContent();
+  assert.ok(rotateText?.includes('ROTATE YOUR DEVICE TO ENTER NYLARION'), 'Missing primary rotate headline');
+  assert.ok(rotateText?.includes('Turn your phone horizontally to begin your adventure.'), 'Missing rotate instruction');
+  assert.equal(await mPage.locator('[data-testid="explore-overlay"]').count(), 0, 'Explore controls must not activate in portrait');
+
+  // Rotate to Landscape (844x390) -> automatically dismiss overlay and enable gameplay
+  await mPage.setViewportSize({ width: 844, height: 390 });
+  await rotateOverlay.waitFor({ state: 'detached', timeout: 5000 });
+  await mPage.waitForTimeout(500);
 
   await mPage.getByRole('button', { name: 'Explore Mode' }).click();
   await mPage.waitForSelector('[data-testid="explore-overlay"]', { timeout: 6000 });
@@ -235,7 +248,7 @@ try {
   const mobileOverflowX = await mPage.evaluate(
     () => document.documentElement.scrollWidth > window.innerWidth + 2
   );
-  assert.equal(mobileOverflowX, false, 'Mobile Explore Mode must not horizontally overflow');
+  assert.equal(mobileOverflowX, false, 'Mobile Landscape Explore Mode must not horizontally overflow');
 
   const joyLocator = mPage.getByRole('application', { name: 'Virtual movement joystick' });
   await joyLocator.waitFor({ state: 'visible', timeout: 5000 });
@@ -244,10 +257,16 @@ try {
   assert.equal(await sprintBtn.isVisible(), true);
   assert.equal(await jumpBtn.isVisible(), true);
 
+  // Verify left/right placement in landscape viewport
+  const joyBox = await joyLocator.boundingBox();
+  const sprintBox = await sprintBtn.boundingBox();
+  const jumpBox = await jumpBtn.boundingBox();
+  assert.ok(joyBox && sprintBox && jumpBox, 'Touch controls bounding box missing');
+  assert.ok(joyBox.x < 422, 'Joystick must be positioned on left half of landscape screen');
+  assert.ok(sprintBox.x > 422 && jumpBox.x > 422, 'Gallop & Jump buttons must be on right half');
+
   // Toggle sprint on mobile and drag virtual joystick forward
   await sprintBtn.click();
-  const joyBox = await joyLocator.boundingBox();
-  assert.ok(joyBox, 'Virtual joystick bounding box missing');
   const jx = joyBox.x + joyBox.width / 2;
   const jy = joyBox.y + joyBox.height / 2;
   await mPage.mouse.move(jx, jy);
@@ -264,7 +283,7 @@ try {
     { polling: 100, timeout: 20000 }
   );
 
-  // Capture mobile Explore Mode screenshot with touch UI active
+  // Capture mobile Landscape Explore Mode preview screenshot
   await mPage.screenshot({ path: path.join(previewsDir, 'explore_mobile.png'), timeout: 60000, animations: 'disabled' });
 
   // Trigger mobile Jump while riding
@@ -275,6 +294,14 @@ try {
     null,
     { polling: 100, timeout: 20000 }
   );
+
+  // Verify rotating repeatedly back to Portrait -> Landscape suspends & resumes cleanly without breaking
+  await mPage.setViewportSize({ width: 390, height: 844 });
+  await rotateOverlay.waitFor({ state: 'visible', timeout: 5000 });
+  assert.equal(await mPage.locator('[data-testid="explore-overlay"]').count(), 0, 'Explore HUD must suspend in portrait');
+  await mPage.setViewportSize({ width: 844, height: 390 });
+  await rotateOverlay.waitFor({ state: 'detached', timeout: 5000 });
+  await mPage.waitForSelector('[data-testid="explore-overlay"]', { timeout: 6000 });
 
   await mobileCtx.close();
 

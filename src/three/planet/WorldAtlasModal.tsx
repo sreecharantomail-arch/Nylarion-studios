@@ -76,15 +76,21 @@ export const WorldAtlasModal: React.FC<Props> = ({
       aria-modal="true"
       aria-label="Nylarion World Atlas and Exploration Journal"
       data-testid="world-atlas-modal"
+      style={{
+        paddingTop: 'max(0.5rem, env(safe-area-inset-top))',
+        paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))',
+        paddingLeft: 'max(0.5rem, env(safe-area-inset-left))',
+        paddingRight: 'max(0.5rem, env(safe-area-inset-right))',
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-5 bg-obsidian/80 backdrop-blur-md"
       onClick={onClose}
     >
       <div
-        className="ny-panel relative w-full max-w-5xl max-h-[92vh] overflow-hidden rounded-2xl border border-gold/45 bg-midnight/95 text-slate-100 shadow-2xl flex flex-col"
+        className="ny-panel relative w-full max-w-5xl max-h-[94dvh] overflow-hidden rounded-2xl border border-gold/45 bg-midnight/95 text-slate-100 shadow-2xl flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header Bar */}
-        <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
+        <div className="px-4 sm:px-6 py-3 [@media(max-height:500px)]:py-2 sm:py-4 border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
               <Compass className="w-4 h-4 sm:w-5 sm:h-5 text-gold" />
@@ -107,7 +113,7 @@ export const WorldAtlasModal: React.FC<Props> = ({
         </div>
 
         {/* Region Filter Tabs */}
-        <div className="px-4 sm:px-6 py-2.5 border-b border-white/10 flex flex-wrap items-center gap-1.5">
+        <div className="px-4 sm:px-6 py-2.5 [@media(max-height:500px)]:py-1.5 border-b border-white/10 flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => setFilterRegion('all')}
@@ -140,9 +146,13 @@ export const WorldAtlasModal: React.FC<Props> = ({
         </div>
 
         {/* Body Grid: Map + Selected Details + Landmark List */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div
+          data-allow-touch-scroll="true"
+          style={{ touchAction: 'pan-y' }}
+          className="flex-1 overflow-y-auto p-4 [@media(max-height:500px)]:p-2.5 sm:p-6 grid grid-cols-1 [@media(max-height:500px)]:grid-cols-12 lg:grid-cols-12 gap-4 [@media(max-height:500px)]:gap-3"
+        >
           {/* Left: Planetary Equirectangular Cartography Map + Selected Detail */}
-          <div className="lg:col-span-7 flex flex-col gap-3">
+          <div className="[@media(max-height:500px)]:col-span-7 lg:col-span-7 flex flex-col gap-3">
             <div className="relative w-full aspect-[2/1] rounded-xl border border-cyan-electric/30 bg-gradient-to-b from-[#0b2340] via-[#0d3354] to-[#0b2340] overflow-hidden">
               {/* Schematic biome latitude/longitude grid */}
               <div className="absolute inset-x-0 top-0 h-[12%] bg-sky-200/20 border-b border-cyan-mist/20" />
@@ -257,7 +267,11 @@ export const WorldAtlasModal: React.FC<Props> = ({
           </div>
 
           {/* Right: Landmark Journal Directory */}
-          <div className="lg:col-span-5 flex flex-col gap-1.5 max-h-[52vh] lg:max-h-[58vh] overflow-y-auto pr-1">
+          <div
+            data-allow-touch-scroll="true"
+            style={{ touchAction: 'pan-y' }}
+            className="[@media(max-height:500px)]:col-span-5 lg:col-span-5 flex flex-col gap-1.5 max-h-[52vh] lg:max-h-[58vh] [@media(max-height:500px)]:max-h-[56dvh] overflow-y-auto pr-1"
+          >
             {filtered.map((lm) => {
               const found = discoveredSet.has(lm.id);
               const isSel = lm.id === selected.id;
