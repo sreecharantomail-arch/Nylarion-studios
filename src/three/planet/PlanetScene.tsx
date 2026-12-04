@@ -34,6 +34,7 @@ import {
 } from './planetMath';
 import {
   type CastleInteractable,
+  FORGOTTEN_KEEP_SPEC,
   ROYAL_CITADEL_SPEC,
 } from './planetCastleData';
 import {
@@ -43,6 +44,7 @@ import {
   type GateOpenStateMap,
 } from './planetCastlePhysics';
 import { RoyalCitadelComplex } from './RoyalCitadelComplex';
+import { ForgottenKeepComplex } from './ForgottenKeepComplex';
 import { PLANET_QUALITY_PROFILES } from './planetQuality';
 import { PlanetTerrainMesh } from './PlanetTerrainMesh';
 import { SphericalOceanMesh } from './SphericalOceanMesh';
@@ -733,8 +735,12 @@ export const PlanetScene: React.FC = () => {
   });
 
   const macroLayout = useMemo(() => generatePlanetMacroLayout(), []);
-  const compoundsRef = useRef(buildActivePlanetCompounds(LANDMARKS_GEO.royalCitadel));
-  const gateStatesRef = useRef<GateOpenStateMap>(createInitialGateStates([ROYAL_CITADEL_SPEC]));
+  const compoundsRef = useRef(
+    buildActivePlanetCompounds(LANDMARKS_GEO.royalCitadel, LANDMARKS_GEO.ancientKeep, FORGOTTEN_KEEP_SPEC)
+  );
+  const gateStatesRef = useRef<GateOpenStateMap>(
+    createInitialGateStates([ROYAL_CITADEL_SPEC, FORGOTTEN_KEEP_SPEC])
+  );
   const [nearbyInteractable, setNearbyInteractable] = useState<CastleInteractable | null>(null);
   const [gateOpenVersion, setGateOpenVersion] = useState(0);
 
@@ -1328,6 +1334,15 @@ export const PlanetScene: React.FC = () => {
           />
 
           <RoyalCitadelComplex
+            quality={quality}
+            startLoading={assetReport.source !== 'loading'}
+            orbitGlobe={orbitGlobe}
+            renderOriginRef={renderOriginRef}
+            camWorld64Ref={camWorld64Ref}
+            gateStatesRef={gateStatesRef}
+          />
+
+          <ForgottenKeepComplex
             quality={quality}
             startLoading={assetReport.source !== 'loading'}
             orbitGlobe={orbitGlobe}

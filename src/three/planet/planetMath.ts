@@ -206,6 +206,17 @@ export const LANDMARKS_GEO = {
   islandAtollB: latLonDegToVec(24, 168),         // Isolated eastern deep-ocean volcanic isle
 };
 
+const ANCIENT_CRYPT_CARVE_CENTER = (() => {
+  const k = LANDMARKS_GEO.ancientKeep;
+  const east = new THREE.Vector3(0, 1, 0).cross(k).normalize();
+  const south = new THREE.Vector3().crossVectors(east, k).normalize();
+  return k
+    .clone()
+    .addScaledVector(east, 29.0 / PLANET_SEA_RADIUS)
+    .addScaledVector(south, 4.0 / PLANET_SEA_RADIUS)
+    .normalize();
+})();
+
 const FOREST_PLATE_A = latLonDegToVec(14, -4);
 const FOREST_PLATE_B = latLonDegToVec(34, -10);
 const NORTH_BRIDGE_SPUR = latLonDegToVec(46, -6);
@@ -493,8 +504,10 @@ export function samplePlanetSurface(dx: number, dy: number, dz: number): PlanetS
     height += forestMask * (18.0 + regionNoise * 18.0 + duneNoise * 4.5 + microNoise * 0.55);
     const citadelPad = smoothstep(0.99925, 0.99982, dotV(dx, dy, dz, LANDMARKS_GEO.royalCitadel));
     height = lerp(height, 44.0, citadelPad * 0.96);
-    const ancientPad = smoothstep(0.99935, 0.99988, dotV(dx, dy, dz, LANDMARKS_GEO.ancientKeep));
-    height = lerp(height, 68.0, ancientPad * 0.92);
+    const ancientPad = smoothstep(0.99928, 0.99984, dotV(dx, dy, dz, LANDMARKS_GEO.ancientKeep));
+    height = lerp(height, 68.0, ancientPad * 0.96);
+    const cryptCarve = smoothstep(0.9999905, 0.9999968, dotV(dx, dy, dz, ANCIENT_CRYPT_CARVE_CENTER));
+    height -= cryptCarve * 7.6;
   }
 
   // Highland Cordillera Mountains (+580m..+920m summits) with wide walkable Mountain Pass (+95m..+130m)
@@ -762,13 +775,11 @@ export function generatePlanetMacroLayout(): PlanetMacroLayout {
   placeProp('royal_horse_statue', tangentOffset(royalC, -102, -8), 1.15, 0.25, -0.1, 1.5);
   placeProp('royal_gothic_statue', tangentOffset(royalC, -102, 8), 1.15, -0.25, -0.1, 1.4);
 
-  // 2. Expanded 1:1 Ancient Forgotten Keep Northern Compound
+  // 2. Stage 5 Ancient Forgotten Keep renders full ruined bastion + crypt beneath LANDMARKS_GEO.ancientKeep;
+  // place weathered approach ruin boulders along the outer approach ravine beyond r=65 m.
   const keepC = LANDMARKS_GEO.ancientKeep;
-  placeProp('ancient_fort_gate', tangentOffset(keepC, 0, -18), 1.05, 0.15, -0.45, 0);
-  placeProp('ancient_fort_wall', tangentOffset(keepC, -15, -12), 1.0, 0.7, -0.45, 6.2);
-  placeProp('ancient_fort_wall', tangentOffset(keepC, 15, -12), 1.0, -0.7, -0.45, 6.2);
-  placeProp('ancient_ruin_01', tangentOffset(keepC, -12, 14), 1.05, 1.1, -0.45, 3.8);
-  placeProp('ancient_ruin_02', tangentOffset(keepC, 14, 16), 1.05, 2.3, -0.45, 3.4);
+  placeProp('ancient_ruin_01', tangentOffset(keepC, -68, -12), 1.1, 1.1, -0.45, 3.8);
+  placeProp('ancient_ruin_02', tangentOffset(keepC, -68, 12), 1.1, 2.3, -0.45, 3.4);
 
   // 3. Desert Sandstone Temple Ruin Gate (dry level terrace + left/right arch pillar collisions leaving open center!)
   const desGate = LANDMARKS_GEO.desertRuinTerrace;
@@ -980,6 +991,7 @@ export function samplePropCellPlacements(
   const keepClearDirs = [
     { dir: LANDMARKS_GEO.forestSpawn, rad: 16 },
     { dir: LANDMARKS_GEO.royalCitadel, rad: 92 },
+    { dir: LANDMARKS_GEO.ancientKeep, rad: 62 },
     { dir: LANDMARKS_GEO.desertSpawn, rad: 16 },
     { dir: LANDMARKS_GEO.desertRuinTerrace, rad: 18 },
     { dir: LANDMARKS_GEO.northFrozenSpawn, rad: 15 },

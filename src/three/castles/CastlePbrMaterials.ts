@@ -148,6 +148,7 @@ export interface StaticPieceSpec {
 
 /** Transform and merge heterogeneous static geometries sharing one material into a single draw call. */
 export function mergeStaticPieces(pieces: StaticPieceSpec[]): THREE.BufferGeometry {
+  if (pieces.length === 0) return new THREE.BufferGeometry();
   const mat = new THREE.Matrix4();
   const euler = new THREE.Euler();
   const quat = new THREE.Quaternion();

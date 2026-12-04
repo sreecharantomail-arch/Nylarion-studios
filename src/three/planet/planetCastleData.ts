@@ -657,3 +657,401 @@ export const ROYAL_CITADEL_SPEC: CompoundLayoutSpec = (() => {
     interactables,
   };
 })();
+
+export const FORGOTTEN_KEEP_SPEC: CompoundLayoutSpec = (() => {
+  const floors: CastleFloorZone[] = [
+    // Overgrown Outer Courtyard (Horse & Foot!)
+    {
+      id: 'keep_courtyard',
+      name: 'Mist Keep Shattered Bailey',
+      site: 'keep',
+      minX: -21.5,
+      maxX: 8.5,
+      minZ: -21.5,
+      maxZ: 21.5,
+      floorY: 0.0,
+      ceilingY: null,
+      isInterior: false,
+      horseAllowed: true,
+      floorLevel: 0,
+    },
+    // Ground Floor Keep Ruins
+    // 1. Abandoned Grand Hall
+    {
+      id: 'keep_grand_hall',
+      name: 'Abandoned Grand Hall',
+      site: 'keep',
+      minX: 9.0,
+      maxX: 24.5,
+      minZ: -7.5,
+      maxZ: 4.0,
+      floorY: 0.45,
+      ceilingY: 9.2,
+      isInterior: true,
+      horseAllowed: true,
+      floorLevel: 0,
+    },
+    // 2. Ancient Shattered Throne Room
+    {
+      id: 'keep_throne_room',
+      name: 'Ancient Shattered Throne Room',
+      site: 'keep',
+      minX: 24.5,
+      maxX: 39.5,
+      minZ: -7.5,
+      maxZ: 4.0,
+      floorY: 0.45,
+      ceilingY: 9.0,
+      isInterior: true,
+      horseAllowed: true,
+      floorLevel: 0,
+    },
+    // 3. Forgotten Library (North-West Wing)
+    {
+      id: 'keep_library',
+      name: 'Forgotten Keep Library',
+      site: 'keep',
+      minX: 9.0,
+      maxX: 24.5,
+      minZ: -20.5,
+      maxZ: -7.8,
+      floorY: 0.45,
+      ceilingY: 4.5,
+      isInterior: true,
+      horseAllowed: false,
+      floorLevel: 0,
+    },
+    // 4. Ruined Keep Armory & Forge (North-East Wing)
+    {
+      id: 'keep_armory',
+      name: 'Ruined Keep Armory',
+      site: 'keep',
+      minX: 24.8,
+      maxX: 39.5,
+      minZ: -20.5,
+      maxZ: -7.8,
+      floorY: 0.45,
+      ceilingY: 4.5,
+      isInterior: true,
+      horseAllowed: false,
+      floorLevel: 0,
+    },
+    // 5. Collapsed Dining Chamber (South-West Wing)
+    {
+      id: 'keep_dining',
+      name: 'Collapsed Dining Chamber',
+      site: 'keep',
+      minX: 9.0,
+      maxX: 20.5,
+      minZ: 7.8,
+      maxZ: 20.5,
+      floorY: 0.45,
+      ceilingY: 4.5,
+      isInterior: true,
+      horseAllowed: false,
+      floorLevel: 0,
+    },
+    // 6. Old Royal Ruined Chambers (South-East Wing, avoids crypt stairwell Z=[4..12])
+    {
+      id: 'keep_royal_chambers',
+      name: 'Old Sovereign Ruined Chambers',
+      site: 'keep',
+      minX: 26.5,
+      maxX: 39.5,
+      minZ: 4.2,
+      maxZ: 20.5,
+      floorY: 0.45,
+      ceilingY: 4.5,
+      isInterior: true,
+      horseAllowed: false,
+      floorLevel: 0,
+    },
+    // 7. Upper Shattered Rampart & Watch Archive (`relY: 4.75 m`)
+    {
+      id: 'keep_upper_archive',
+      name: 'Shattered Rampart Archive',
+      site: 'keep',
+      minX: 9.0,
+      maxX: 22.5,
+      minZ: -20.5,
+      maxZ: -7.8,
+      floorY: 4.75,
+      ceilingY: null,
+      isInterior: false,
+      horseAllowed: false,
+      floorLevel: 1,
+    },
+    // Floor -1: Interconnected Subterranean Dungeon (`relY: -5.2 m`, on foot ONLY)
+    // 8. Underground Ancestral Crypt
+    {
+      id: 'keep_crypt',
+      name: 'Mist Keep Underground Crypt',
+      site: 'keep',
+      minX: 16.0,
+      maxX: 33.8,
+      minZ: -14.0,
+      maxZ: 12.2,
+      floorY: -5.2,
+      ceilingY: -0.65,
+      isInterior: true,
+      horseAllowed: false,
+      floorLevel: -1,
+    },
+    // 9. Collapsed Passage & Hidden Vault Chamber (`door_keep_secret`)
+    {
+      id: 'keep_secret_vault',
+      name: 'Hidden Runic Vault',
+      site: 'keep',
+      minX: 34.2,
+      maxX: 42.5,
+      minZ: -7.0,
+      maxZ: 12.2,
+      floorY: -5.2,
+      ceilingY: -0.65,
+      isInterior: true,
+      horseAllowed: false,
+      floorLevel: -1,
+    },
+    // 10. Subterranean Pool Cavern & Cliff Escape Tunnel
+    {
+      id: 'keep_underground_cavern',
+      name: 'Subterranean Pool Cavern',
+      site: 'keep',
+      minX: 20.5,
+      maxX: 42.5,
+      minZ: 12.0,
+      maxZ: 24.5,
+      floorY: -5.2,
+      ceilingY: -0.55,
+      isInterior: true,
+      horseAllowed: false,
+      floorLevel: -1,
+    },
+  ];
+
+  const stairs: CastleStairRamp[] = [
+    // Bailey Marble/Moss Steps into Abandoned Grand Hall
+    {
+      id: 'keep_entry_steps',
+      name: 'Mist Keep Steps',
+      site: 'keep',
+      minX: 6.0,
+      maxX: 9.0,
+      minZ: -4.2,
+      maxZ: 4.2,
+      axis: 'x',
+      startCoord: 6.0,
+      endCoord: 9.0,
+      startY: 0.0,
+      endY: 0.45,
+      ceilingY: null,
+      isInterior: false,
+      horseAllowed: true,
+    },
+    // Upper Archive Stone Ramp Stairs (`relY 0.45 -> 4.75`)
+    {
+      id: 'keep_upper_stairs',
+      name: 'Rampart Archive Stairs',
+      site: 'keep',
+      minX: 10.5,
+      maxX: 16.5,
+      minZ: -20.2,
+      maxZ: -17.0,
+      axis: 'x',
+      startCoord: 16.5,
+      endCoord: 10.5,
+      startY: 0.45,
+      endY: 4.75,
+      ceilingY: null,
+      isInterior: false,
+      horseAllowed: false,
+    },
+    // Deep Descending Crypt Stairwell (`LX=21..26, LZ=4..12`, descending +0.45 -> -5.2 m!)
+    {
+      id: 'keep_crypt_stairs',
+      name: 'Crypt Descent Stairwell',
+      site: 'keep',
+      minX: 21.0,
+      maxX: 26.0,
+      minZ: 4.0,
+      maxZ: 12.0,
+      axis: 'z',
+      startCoord: 4.0,
+      endCoord: 12.0,
+      startY: 0.45,
+      endY: -5.2,
+      ceilingY: null,
+      isInterior: true,
+      horseAllowed: false,
+    },
+    // Cavern Escape Tunnel Stairs climbing East Ravine (`LX=42.5..51.0, LZ=16..20`, -5.2 -> 0.0 m)
+    {
+      id: 'keep_escape_stairs',
+      name: 'Cliff Ravine Escape Tunnel',
+      site: 'keep',
+      minX: 42.5,
+      maxX: 51.0,
+      minZ: 16.0,
+      maxZ: 20.5,
+      axis: 'x',
+      startCoord: 42.5,
+      endCoord: 51.0,
+      startY: -5.2,
+      endY: 0.0,
+      ceilingY: null,
+      isInterior: false,
+      horseAllowed: false,
+    },
+  ];
+
+  const walls: CastleWallSegment[] = [];
+
+  // 1. Ruined Outer Curtain Walls (`minY: 0, maxY: 11`)
+  pushBoxWall(walls, -22.0, 40.0, -21.8, 21.8, 0.85, 0, 11.0, {
+    west: [
+      [-21.8, -3.5],
+      [-3.5, 3.5, 'gate_keep_outer'],
+      [3.5, 21.8],
+    ],
+    // Collapsed North/South breach gaps allow wild woodland views while keeping keep enclosed
+    north: [[-22.0, 40.0]],
+    south: [
+      [-22.0, -8.0],
+      [-2.5, 40.0],
+    ],
+    east: [[-21.8, 21.8]],
+  });
+
+  // 2. Keep Main West Wall (`X = 8.8`, arched ruin entry [-3.4..3.4])
+  pushBoxWall(walls, 8.8, 39.6, -20.8, 20.8, 0.55, 0, 5.0, {
+    west: [
+      [-20.8, -3.4],
+      [3.4, 20.8],
+    ],
+  });
+
+  // 3. Keep Ground Interior Partitions & Crypt Pit Guardrails (`minY: 0, maxY: 4.8`)
+  walls.push(
+    // North Grand Hall -> Library [17..20] & Armory [28..31] doorways
+    { x0: 8.8, z0: -7.6, x1: 17.0, z1: -7.6, halfThick: 0.45, minY: 0, maxY: 4.8 },
+    { x0: 17.0, z0: -7.6, x1: 20.0, z1: -7.6, halfThick: 0.35, minY: 0, maxY: 4.8, blockHorseOnly: true },
+    { x0: 20.0, z0: -7.6, x1: 28.0, z1: -7.6, halfThick: 0.45, minY: 0, maxY: 4.8 },
+    { x0: 28.0, z0: -7.6, x1: 31.0, z1: -7.6, halfThick: 0.35, minY: 0, maxY: 4.8, blockHorseOnly: true },
+    { x0: 31.0, z0: -7.6, x1: 39.6, z1: -7.6, halfThick: 0.45, minY: 0, maxY: 4.8 },
+    { x0: 24.6, z0: -20.8, x1: 24.6, z1: -7.6, halfThick: 0.45, minY: 0, maxY: 4.8 },
+    // South Grand Hall -> Crypt Descent Opening [21..26] & Dining [13..16] & Old Chambers [30..33]
+    { x0: 8.8, z0: 7.6, x1: 13.0, z1: 7.6, halfThick: 0.45, minY: 0, maxY: 4.8 },
+    { x0: 13.0, z0: 7.6, x1: 16.0, z1: 7.6, halfThick: 0.35, minY: 0, maxY: 4.8, blockHorseOnly: true },
+    { x0: 16.0, z0: 7.6, x1: 20.8, z1: 7.6, halfThick: 0.45, minY: 0, maxY: 4.8 },
+    // Pit safety walls framing Crypt Descent Stairwell (`LX=20.8, 26.2, LZ=4.0 blockHorseOnly`)
+    { x0: 20.8, z0: 4.0, x1: 20.8, z1: 20.8, halfThick: 0.42, minY: 0, maxY: 4.8 },
+    { x0: 26.2, z0: 4.0, x1: 26.2, z1: 20.8, halfThick: 0.42, minY: 0, maxY: 4.8 },
+    { x0: 21.0, z0: 4.0, x1: 26.0, z1: 4.0, halfThick: 0.35, minY: 0, maxY: 4.8, blockHorseOnly: true },
+    { x0: 26.2, z0: 4.0, x1: 30.0, z1: 4.0, halfThick: 0.45, minY: 0, maxY: 4.8 },
+    { x0: 30.0, z0: 4.0, x1: 33.0, z1: 4.0, halfThick: 0.35, minY: 0, maxY: 4.8, blockHorseOnly: true },
+    { x0: 33.0, z0: 4.0, x1: 39.6, z1: 4.0, halfThick: 0.45, minY: 0, maxY: 4.8 },
+    // Upper Archive Broken Battlement Railings (`minY: 4.65, maxY: 6.5`)
+    { x0: 9.0, z0: -20.5, x1: 22.5, z1: -20.5, halfThick: 0.35, minY: 4.65, maxY: 6.5 },
+    { x0: 9.0, z0: -20.5, x1: 9.0, z1: -7.8, halfThick: 0.35, minY: 4.65, maxY: 6.5 },
+    { x0: 22.5, z0: -20.5, x1: 22.5, z1: -7.8, halfThick: 0.35, minY: 4.65, maxY: 6.5 },
+    { x0: 14.0, z0: -7.8, x1: 22.5, z1: -7.8, halfThick: 0.35, minY: 4.65, maxY: 6.5 }
+  );
+
+  // 4. Subterranean Underground Crypt & Secret Cavern Walls (`minY: -5.6, maxY: -0.45`)
+  walls.push(
+    // West & North & South Crypt outer containment (open archway LX=[21.0..26.2] straight ahead at Z=12.2!)
+    { x0: 15.8, z0: -14.2, x1: 15.8, z1: 12.2, halfThick: 0.55, minY: -5.6, maxY: -0.45 },
+    { x0: 15.8, z0: -14.2, x1: 34.0, z1: -14.2, halfThick: 0.55, minY: -5.6, maxY: -0.45 },
+    { x0: 15.8, z0: 12.2, x1: 20.8, z1: 12.2, halfThick: 0.55, minY: -5.6, maxY: -0.45 },
+    // Crypt -> Secret Runic Vault Partition at X = 34.0 (Sliding secret monolith `door_keep_secret` at Z=[0..3.4])
+    { x0: 34.0, z0: -14.2, x1: 34.0, z1: -0.2, halfThick: 0.45, minY: -5.6, maxY: -0.45 },
+    { x0: 34.0, z0: -0.2, x1: 34.0, z1: 3.4, halfThick: 0.35, minY: -5.6, maxY: -0.45, gateId: 'door_keep_secret' },
+    { x0: 34.0, z0: 3.4, x1: 34.0, z1: 12.2, halfThick: 0.45, minY: -5.6, maxY: -0.45 },
+    // Secret Vault east wall & cavern walls enclosing Underground Pool [LX=20.4..42.6, LZ=12.2..24.6]!
+    { x0: 42.6, z0: -7.2, x1: 42.6, z1: 16.0, halfThick: 0.55, minY: -5.6, maxY: -0.45 },
+    { x0: 42.6, z0: 20.5, x1: 42.6, z1: 24.6, halfThick: 0.55, minY: -5.6, maxY: -0.45 },
+    { x0: 20.4, z0: 12.2, x1: 20.4, z1: 24.6, halfThick: 0.55, minY: -5.6, maxY: -0.45 },
+    { x0: 20.4, z0: 24.6, x1: 42.6, z1: 24.6, halfThick: 0.55, minY: -5.6, maxY: -0.45 }
+  );
+
+  const interactables: CastleInteractable[] = [
+    {
+      id: 'gate_keep_outer',
+      site: 'keep',
+      kind: 'gate',
+      label: 'Mist Keep Rusted Portcullis',
+      openPrompt: '[R] Raise Rusted Portcullis',
+      closePrompt: '[R] Lower Rusted Portcullis',
+      lx: -22.0,
+      ly: 0.0,
+      lz: 0.0,
+      radiusM: 5.2,
+      defaultOpen: false,
+    },
+    {
+      id: 'door_keep_secret',
+      site: 'keep',
+      kind: 'door',
+      label: 'Carved Crypt Runic Slab',
+      openPrompt: '[R] Shift Ancient Crypt Slab',
+      closePrompt: '[R] Seal Ancient Crypt Slab',
+      lx: 34.0,
+      ly: -5.2,
+      lz: 1.6,
+      radiusM: 3.6,
+      defaultOpen: false,
+    },
+    {
+      id: 'keep_lore_inscription',
+      site: 'keep',
+      kind: 'inscription',
+      label: 'Shattered Chronicon Tablet',
+      openPrompt: '[R] Read Ancient Keep Chronicle',
+      title: 'Chronicle of the Mist Keep',
+      description:
+        'Built centuries before the Sunspire, the northern bastion fractured when the Obsidian Rift opened deep beneath its crypt.',
+      lx: 16.5,
+      ly: 0.45,
+      lz: -14.2,
+      radiusM: 4.2,
+    },
+    {
+      id: 'keep_crypt_inscription',
+      site: 'keep',
+      kind: 'inscription',
+      label: 'Ancestral Tomb Epitaph',
+      openPrompt: '[R] Decipher Ancestral Epitaph',
+      title: 'Oath of the Under-Vault',
+      description:
+        'Only those who tread on foot beneath the shattered bailey may touch the Star-Sapphire Relic and emerge to the eastern ravine.',
+      lx: 23.5,
+      ly: -5.2,
+      lz: -8.5,
+      radiusM: 4.5,
+    },
+    {
+      id: 'keep_relic_secret',
+      site: 'keep',
+      kind: 'secret',
+      label: 'Azure Astral Relic',
+      openPrompt: '[R] Claim Forgotten Keep Relic',
+      title: 'Secret Discovery: Azure Astral Relic',
+      description:
+        'A luminous cerulean octahedron humming softly inside the sealed Hidden Runic Vault beneath Mist Keep.',
+      lx: 38.5,
+      ly: -5.2,
+      lz: 2.0,
+      radiusM: 3.8,
+      secretId: 'secret_keep_astral_relic',
+    },
+  ];
+
+  return {
+    site: 'keep',
+    baseElevM: 68.0,
+    floors,
+    stairs,
+    walls,
+    interactables,
+  };
+})();
