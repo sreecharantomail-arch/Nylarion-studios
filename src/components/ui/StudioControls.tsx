@@ -1,28 +1,84 @@
 import React, { useState } from 'react';
-import { SlidersHorizontal, Volume2, VolumeX } from 'lucide-react';
+import { Activity, SlidersHorizontal, Volume2, VolumeX } from 'lucide-react';
 import { useStudioAudio } from '../../context/AudioContext';
-import { useStudio } from '../../context/StudioContext';
+import { type GaitPanelMode, useStudio } from '../../context/StudioContext';
 import type { GraphicsQuality } from '../../types/studio';
+
+const GAIT_BUTTON_META: Record<
+  GaitPanelMode,
+  {
+    shortLabel: string;
+    fullLabel: string;
+    panelId: string;
+    openLabel: string;
+    closeLabel: string;
+    openTitle: string;
+    closeTitle: string;
+  }
+> = {
+  realm: {
+    shortLabel: 'Gait',
+    fullLabel: 'Gait Mixer',
+    panelId: 'skeletal-gait-mixer-panel',
+    openLabel: 'Open skeletal gait mixer',
+    closeLabel: 'Close skeletal gait mixer',
+    openTitle: 'Open Skeletal Gait Mixer',
+    closeTitle: 'Close Skeletal Gait Mixer',
+  },
+  planet: {
+    shortLabel: 'Steed',
+    fullLabel: 'Steed Rig',
+    panelId: 'spherical-steed-rig-panel',
+    openLabel: 'Open spherical steed rig',
+    closeLabel: 'Close spherical steed rig',
+    openTitle: 'Open Spherical Steed Rig',
+    closeTitle: 'Close Spherical Steed Rig',
+  },
+};
 
 export const StudioControls: React.FC = () => {
   const { muted, toggleMute, musicVolume, setMusicVolume, sfxVolume, setSfxVolume } = useStudioAudio();
-  const { quality, setQuality } = useStudio();
+  const { quality, setQuality, gaitMixerAvailable, gaitMixerMode, gaitMixerOpen, toggleGaitMixer } = useStudio();
   const [open, setOpen] = useState(false);
+  const mixerMeta = GAIT_BUTTON_META[gaitMixerMode];
 
   return (
-    <div className="relative flex items-center gap-2">
+    <div className="relative flex items-center gap-1.5 sm:gap-2">
+      {gaitMixerAvailable && (
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false);
+            toggleGaitMixer();
+          }}
+          aria-label={gaitMixerOpen ? mixerMeta.closeLabel : mixerMeta.openLabel}
+          aria-expanded={gaitMixerOpen}
+          aria-controls={mixerMeta.panelId}
+          title={gaitMixerOpen ? mixerMeta.closeTitle : mixerMeta.openTitle}
+          className={`h-9 px-2.5 rounded-lg border text-xs font-sub font-semibold tracking-wider uppercase flex items-center gap-1.5 whitespace-nowrap shrink-0 transition ${
+            gaitMixerOpen
+              ? 'border-cyan-electric/60 bg-cyan-electric/15 text-cyan-mist shadow-cyan'
+              : 'border-slate-700/80 bg-slate-900/70 text-slate-300 hover:border-cyan-electric/50 hover:text-white'
+          }`}
+        >
+          <Activity className="w-4 h-4 shrink-0" />
+          <span className="hidden xl:inline 2xl:hidden">{mixerMeta.shortLabel}</span>
+          <span className="hidden 2xl:inline">{mixerMeta.fullLabel}</span>
+        </button>
+      )}
+
       <button
         type="button"
         onClick={toggleMute}
         aria-label={muted ? 'Unmute studio audio' : 'Mute studio audio'}
         title={muted ? 'Enable subtle realm audio (muted by default)' : 'Mute realm audio'}
-        className={`h-9 px-2.5 rounded-lg border text-xs font-sub font-semibold tracking-wider uppercase flex items-center gap-1.5 transition ${
+        className={`h-9 px-2.5 rounded-lg border text-xs font-sub font-semibold tracking-wider uppercase flex items-center gap-1.5 whitespace-nowrap shrink-0 transition ${
           muted
             ? 'border-slate-700/80 bg-slate-900/70 text-slate-300 hover:border-cyan-electric/50 hover:text-white'
             : 'border-cyan-electric/60 bg-cyan-electric/15 text-cyan-mist shadow-cyan'
         }`}
       >
-        {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+        {muted ? <VolumeX className="w-4 h-4 shrink-0" /> : <Volume2 className="w-4 h-4 shrink-0" />}
         <span className="hidden xl:inline">{muted ? 'Sound Off' : 'Sound On'}</span>
       </button>
 
@@ -32,9 +88,9 @@ export const StudioControls: React.FC = () => {
         aria-label="Graphics and audio settings"
         aria-expanded={open}
         title="Graphics quality & audio levels"
-        className="h-9 px-2.5 rounded-lg border border-slate-700/80 bg-slate-900/70 text-slate-300 hover:border-gold/60 hover:text-gold text-xs font-sub font-semibold tracking-wider uppercase flex items-center gap-1.5 transition"
+        className="h-9 px-2.5 rounded-lg border border-slate-700/80 bg-slate-900/70 text-slate-300 hover:border-gold/60 hover:text-gold text-xs font-sub font-semibold tracking-wider uppercase flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
       >
-        <SlidersHorizontal className="w-3.5 h-3.5" />
+        <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
         <span className="hidden sm:inline">{quality}</span>
       </button>
 

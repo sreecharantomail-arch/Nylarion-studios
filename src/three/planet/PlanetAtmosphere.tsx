@@ -66,6 +66,17 @@ const SPACE_SKY_FRAGMENT = `
   uniform float uLightning;
   uniform float uTime;
 
+  float cloudNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = fract(sin(dot(i, vec2(127.1, 311.7))) * 43758.5453);
+    float b = fract(sin(dot(i + vec2(1.0, 0.0), vec2(127.1, 311.7))) * 43758.5453);
+    float c = fract(sin(dot(i + vec2(0.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);
+    float d = fract(sin(dot(i + vec2(1.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+
   void main() {
     vec3 dir = normalize(vDirS);
     vec3 up = normalize(uUpDir);
@@ -105,6 +116,28 @@ const SPACE_SKY_FRAGMENT = `
       if (h > 0.9955) {
         float twinkle = 0.65 + 0.35 * sin(uTime * 1.8 + h * 120.0);
         col += vec3(0.88, 0.94, 1.0) * smoothstep(0.9955, 0.9996, h) * starVis * twinkle * (1.0 - uStormFactor);
+      }
+    }
+
+    // Procedural FBM sky clouds (billowy cumulus + high cirrus wisps) in Surface View
+    if (uOrbit < 0.5 && localElev > 0.0) {
+      float cloudHMask = smoothstep(0.01, 0.22, localElev) * (1.0 - uAurora * 0.35);
+      if (cloudHMask > 0.01) {
+        float invH = 1.0 / (localElev + 0.19);
+        vec2 pCu = vec2(dir.x + dir.y * 0.37, dir.z - dir.y * 0.41) * (1.35 * invH) + vec2(uTime * 0.012, uTime * 0.006);
+        float fbmCu = cloudNoise(pCu * 1.45) * 0.62 + cloudNoise(pCu * 3.15 + 1.7) * 0.38;
+        float cirrus = smoothstep(0.58, 0.90, cloudNoise(vec2(pCu.x * 2.2, pCu.y * 0.75 + 4.1))) * (1.0 - uStormFactor * 0.65);
+
+        float covStart = mix(0.56, 0.28, uStormFactor);
+        float cumulus = smoothstep(covStart, covStart + 0.28, fbmCu);
+        float edgeShade = clamp(0.62 + 0.38 * (1.0 - smoothstep(0.0, 0.36, fbmCu - covStart)) + pow(sunAlign, 3.0) * 0.42, 0.0, 1.28);
+        vec3 cuDayCol = mix(uHorizonColor * 0.68 + vec3(0.24), vec3(0.99, 0.98, 0.96), clamp(edgeShade * (0.45 + 0.55 * uDayFactor), 0.0, 1.0));
+        vec3 cuNightCol = mix(uZenithColor * 1.25 + vec3(0.04, 0.07, 0.14), vec3(0.24, 0.34, 0.52), clamp(pow(sunAlign, 2.0), 0.0, 0.6));
+        vec3 cuLit = mix(cuNightCol, cuDayCol, uDayFactor);
+        cuLit = mix(cuLit, uSunDiscColor * 1.15, clamp(uTwilight * (0.28 + pow(sunAlign, 3.0) * 0.65), 0.0, 0.85));
+        cuLit = mix(cuLit, mix(uZenithColor * 0.52, vec3(0.24, 0.29, 0.36), 0.48), uStormFactor * 0.82);
+
+        col = mix(col, cuLit, clamp((cumulus * (0.68 + uStormFactor * 0.24) + cirrus * 0.24) * cloudHMask, 0.0, 0.92));
       }
     }
 

@@ -3,7 +3,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { Link } from 'react-router-dom';
-import { CloudSun, Compass, Gamepad2, Globe2, Play, Sparkles, Trees } from 'lucide-react';
+import { CloudSun, Compass, Gamepad2, Globe2, Play, Sparkles, Trees, X } from 'lucide-react';
 import { useStudioAudio } from '../../context/AudioContext';
 import { useStudio } from '../../context/StudioContext';
 import type { GraphicsQuality } from '../../types/studio';
@@ -41,6 +41,7 @@ import {
   buildActivePlanetCompounds,
   compoundLocalToSphere,
   createInitialGateStates,
+  resolveCompoundMovement,
   type GateOpenStateMap,
 } from './planetCastlePhysics';
 import { useCastlePbrMaterials } from '../castles/CastlePbrMaterials';
@@ -64,6 +65,7 @@ import {
   useMobileOrientation,
 } from '../../hooks/useMobileOrientation';
 import { PLANET_QUALITY_PROFILES } from './planetQuality';
+import { SkyPmremProbe } from '../SkyPmremSystem';
 import { PlanetTerrainMesh } from './PlanetTerrainMesh';
 import { SphericalOceanMesh } from './SphericalOceanMesh';
 import { PlanetAtmosphere } from './PlanetAtmosphere';
@@ -203,6 +205,34 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
   const camPresetSetAtRef = useRef(0);
   const envElapsedRef = useRef(0);
   const uiSyncTimerRef = useRef(0.5);
+  const pmremProbeRef = useRef<SkyPmremProbe | null>(null);
+  const pmremCfgRef = useRef(PLANET_QUALITY_PROFILES[quality]);
+  pmremCfgRef.current = PLANET_QUALITY_PROFILES[quality];
+
+  useEffect(() => {
+    const q = pmremCfgRef.current;
+    const probe = new SkyPmremProbe(gl, {
+      eqWidth: q.pmremEqWidth,
+      eqHeight: q.pmremEqHeight,
+      minUpdateIntervalSec: q.pmremMinIntervalSec,
+      intensity: q.environmentIntensity,
+    });
+    pmremProbeRef.current = probe;
+    return () => {
+      probe.dispose(scene);
+      pmremProbeRef.current = null;
+    };
+  }, [gl, scene]);
+
+  useEffect(() => {
+    const q = PLANET_QUALITY_PROFILES[quality];
+    pmremProbeRef.current?.setConfig({
+      eqWidth: q.pmremEqWidth,
+      eqHeight: q.pmremEqHeight,
+      minUpdateIntervalSec: q.pmremMinIntervalSec,
+      intensity: q.environmentIntensity,
+    });
+  }, [quality]);
 
   useEffect(() => {
     if (prevCameraModeRef.current !== cameraMode) {
@@ -598,8 +628,8 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
         const roomNow = onFoot ? playerLive : live;
         ambientLightRef.current.color.copy(env.ambientColor);
         ambientLightRef.current.intensity = roomNow.isInterior
-          ? Math.max(env.ambientIntensity * 1.42, roomNow.roomId?.includes('crypt') ? 0.62 : 1.05)
-          : env.ambientIntensity;
+          ? Math.max(env.ambientIntensity * 1.38, roomNow.roomId?.includes('crypt') ? 0.58 : 0.98)
+          : env.ambientIntensity * 0.9;
       }
       if (hemiLightRef.current) {
         hemiLightRef.current.color.copy(env.hemiSkyColor);
@@ -610,6 +640,24 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
         fogRef.current.color.copy(env.fogColor);
         fogRef.current.density = env.fogDensity;
       }
+    }
+
+    const qEnv = PLANET_QUALITY_PROFILES[quality];
+    scene.environmentIntensity = orbitGlobe ? qEnv.environmentIntensity * 0.48 : qEnv.environmentIntensity;
+    if (pmremProbeRef.current) {
+      pmremProbeRef.current.update(gl, scene, Math.min(rawDelta, 0.25), {
+        upDir: activeDirRef.current,
+        sunDir: sunDirWorldRef.current,
+        zenithColor: env.skyZenithColor,
+        horizonColor: env.skyHorizonColor,
+        sunColor: env.sunDiscColor,
+        groundColor: env.hemiGroundColor,
+        dayFactor: env.dayFactor,
+        twilightFactor: env.twilightFactor,
+        stormFactor: env.stormIntensity,
+        lightning: env.lightningFlash,
+        orbitGlobe: orbitGlobe ? 1 : 0,
+      });
     }
 
     uiSyncTimerRef.current += Math.min(rawDelta, 0.4);
@@ -691,6 +739,9 @@ const PlanetCameraAndSunRig: React.FC<CameraSunRigProps> = ({
     dbg.geometries = gl.info.memory.geometries;
     dbg.textures = gl.info.memory.textures;
     dbg.programs = gl.info.programs?.length ?? null;
+    dbg.envProbeUpdates = pmremProbeRef.current?.updatesCount ?? 0;
+    dbg.envLastMs = pmremProbeRef.current?.lastBakeMs ?? 0;
+    dbg.envIntensity = +scene.environmentIntensity.toFixed(2);
     dbg.quality = quality;
     dbg.sceneChildren = scene.children.length;
     dbg.wildlife = wildlifeSummaryRef.current;
@@ -763,13 +814,16 @@ function PlanetCastlesBundle({
 }
 
 export const PlanetScene: React.FC = () => {
-  const { quality, reducedMotion, guideOpen } = useStudio();
+  const { quality, reducedMotion, gaitMixerOpen, setGaitMixerOpen, registerGaitMixer, guideOpen } = useStudio();
   const { playChime, playHoofStep, playHorseVoiceCue, playThunder, playWildlifeCue, setEnvironmentState, muted, toggleMute } =
     useStudioAudio();
   const { isMobileDevice, isPortrait, isLandscape } = useMobileOrientation();
   const blockedByPortrait = isMobileDevice && isPortrait;
 
+  useEffect(() => registerGaitMixer('planet'), [registerGaitMixer]);
+
   const [region, setRegion] = useState<PlanetRegionId>('forest-royal');
+  const [activeBiomeRegion, setActiveBiomeRegion] = useState<PlanetRegionId>('forest-royal');
   const [orbitGlobe, setOrbitGlobe] = useState(false);
   const [exploreMode, setExploreMode] = useState(false);
   const [mounted, setMounted] = useState(true);
@@ -1245,13 +1299,46 @@ export const PlanetScene: React.FC = () => {
     win.__NYLARION_PLANET_ACTIONS__ = {
       placeOnFootAtCompound: (siteRaw: unknown, lxRaw: unknown, lzRaw: unknown, relYRaw = 0, yawDeg = 0) => {
         const site = String(siteRaw) === 'keep' ? 'keep' : 'royal';
-        const lx = Number(lxRaw) || 0;
-        const lz = Number(lzRaw) || 0;
+        let lx = Number(lxRaw) || 0;
+        let lz = Number(lzRaw) || 0;
         const relY = Number(relYRaw) || 0;
         const entry = compoundsRef.current.find((c) => c.spec.site === site) ?? compoundsRef.current[0];
         if (!entry) return false;
         const d = new THREE.Vector3();
-        const wr = compoundLocalToSphere(lx, relY, lz, entry.basis, d);
+        let wr = compoundLocalToSphere(lx, relY, lz, entry.basis, d);
+        const isSafeAt = (candDir: THREE.Vector3, candWr: number) => {
+          const step = resolveCompoundMovement({
+            dir: candDir.clone(),
+            currentWorldRadius: candWr,
+            actorRadiusM: 0.55,
+            isHorse: false,
+            compounds: compoundsRef.current,
+            gateStates: gateStatesRef.current,
+          });
+          if (step.collided) return false;
+          for (const obs of macroLayout.obstacles) {
+            if (obs.dir.distanceTo(candDir) < obs.arcRadius + 0.75 / PLANET_SEA_RADIUS) return false;
+          }
+          return true;
+        };
+        if (!isSafeAt(d, wr)) {
+          outer: for (const r of [1.8, 3.4, 5.2, 7.5, 10.0]) {
+            for (let a = 0; a < 12; a++) {
+              const th = (a / 12) * Math.PI * 2;
+              const nlx = lx + Math.cos(th) * r;
+              const nlz = lz + Math.sin(th) * r;
+              const cd = new THREE.Vector3();
+              const cwr = compoundLocalToSphere(nlx, relY, nlz, entry.basis, cd);
+              if (isSafeAt(cd, cwr)) {
+                lx = nlx;
+                lz = nlz;
+                d.copy(cd);
+                wr = cwr;
+                break outer;
+              }
+            }
+          }
+        }
         const yaw = (Number(yawDeg) || 0) * (Math.PI / 180);
         const fwd = entry.basis.axisX
           .clone()
@@ -1263,27 +1350,94 @@ export const PlanetScene: React.FC = () => {
         playerStateRef.current.dir.copy(d);
         playerStateRef.current.worldPos.copy(d).multiplyScalar(wr);
         playerStateRef.current.forwardTangent.copy(fwd);
+        const nextRegion = getPlanetRegionAtDir(d);
+        playerStateRef.current.activeRegion = nextRegion;
+        setActiveBiomeRegion(nextRegion);
         setExploreMode(true);
         setOrbitGlobe(false);
         setMounted(false);
         return true;
       },
-      placeOnFootAtGeo: (latDegRaw: unknown, lonDegRaw: unknown) => {
+      placeOnFootAtGeo: (
+        latDegRaw: unknown,
+        lonDegRaw: unknown,
+        lookLatDegRaw?: unknown,
+        lookLonDegRaw?: unknown
+      ) => {
         const lat = ((Number(latDegRaw) || 0) * Math.PI) / 180;
         const lon = ((Number(lonDegRaw) || 0) * Math.PI) / 180;
-        const d = new THREE.Vector3(
+        const targetDir = new THREE.Vector3(
           Math.cos(lat) * Math.sin(lon),
           Math.sin(lat),
           Math.cos(lat) * Math.cos(lon)
         ).normalize();
-        const s = samplePlanetSurface(d.x, d.y, d.z);
+        const isSafeGeo = (candDir: THREE.Vector3) => {
+          const s = samplePlanetSurface(candDir.x, candDir.y, candDir.z);
+          if (s.height < 0.25) return null;
+          const step = resolveCompoundMovement({
+            dir: candDir.clone(),
+            currentWorldRadius: s.radius,
+            actorRadiusM: 0.55,
+            isHorse: false,
+            compounds: compoundsRef.current,
+            gateStates: gateStatesRef.current,
+          });
+          if (step.collided) return null;
+          for (const obs of macroLayout.obstacles) {
+            if (obs.dir.distanceTo(candDir) < obs.arcRadius + 0.85 / PLANET_SEA_RADIUS) return null;
+          }
+          return s;
+        };
+        let d = targetDir.clone();
+        let s = isSafeGeo(d);
+        if (!s) {
+          const ref = Math.abs(targetDir.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+          const eVec = new THREE.Vector3().crossVectors(ref, targetDir).normalize();
+          const nVec = new THREE.Vector3().crossVectors(targetDir, eVec).normalize();
+          geoSearch: for (const r of [2.5, 4.5, 7.0, 10.0, 14.0, 19.0]) {
+            for (let a = 0; a < 12; a++) {
+              const th = (a / 12) * Math.PI * 2;
+              const cand = targetDir
+                .clone()
+                .multiplyScalar(PLANET_SEA_RADIUS)
+                .addScaledVector(eVec, Math.cos(th) * r)
+                .addScaledVector(nVec, Math.sin(th) * r)
+                .normalize();
+              const cs = isSafeGeo(cand);
+              if (cs) {
+                d = cand;
+                s = cs;
+                break geoSearch;
+              }
+            }
+          }
+        }
+        if (!s) s = samplePlanetSurface(d.x, d.y, d.z);
         const ref = Math.abs(d.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
-        const east = new THREE.Vector3().crossVectors(ref, d).normalize();
+        let fwd = new THREE.Vector3().crossVectors(ref, d).normalize();
+        if (lookLatDegRaw !== undefined && lookLonDegRaw !== undefined) {
+          const lLat = ((Number(lookLatDegRaw) || 0) * Math.PI) / 180;
+          const lLon = ((Number(lookLonDegRaw) || 0) * Math.PI) / 180;
+          const lookDir = new THREE.Vector3(
+            Math.cos(lLat) * Math.sin(lLon),
+            Math.sin(lLat),
+            Math.cos(lLat) * Math.cos(lLon)
+          ).normalize();
+          if (lookDir.distanceTo(d) * PLANET_SEA_RADIUS > 2.0) {
+            const toMonument = lookDir.clone().addScaledVector(d, -lookDir.dot(d));
+            if (toMonument.lengthSq() > 1e-8) {
+              fwd = toMonument.normalize();
+            }
+          }
+        }
         const stamp = ++spawnStampRef.current;
-        playerSpawnSeedRef.current = { dir: d.clone(), forwardTangent: east, stamp, worldRadius: null };
+        playerSpawnSeedRef.current = { dir: d.clone(), forwardTangent: fwd, stamp, worldRadius: null };
         playerStateRef.current.dir.copy(d);
         playerStateRef.current.worldPos.copy(d).multiplyScalar(s.radius);
-        playerStateRef.current.forwardTangent.copy(east);
+        playerStateRef.current.forwardTangent.copy(fwd);
+        const nextRegion = getPlanetRegionAtDir(d);
+        playerStateRef.current.activeRegion = nextRegion;
+        setActiveBiomeRegion(nextRegion);
         setExploreMode(true);
         setOrbitGlobe(false);
         setMounted(false);
@@ -1300,6 +1454,7 @@ export const PlanetScene: React.FC = () => {
     setOrbitGlobe(false);
     setMounted(true);
     setCameraMode('follow');
+    setGaitMixerOpen(false);
     camStateRef.current = { yawOffset: 0, pitch: 0.25, distance: 7.4, lastDragMs: 0, lastManualZoomMs: 0 };
     tryLockLandscapeOrientation();
     setExploreMode(true);
@@ -1328,6 +1483,7 @@ export const PlanetScene: React.FC = () => {
     <section
       ref={containerSectionRef}
       aria-label="Nylarion Spherical 3D Fantasy Planet"
+      data-horse-bones={assetReport.bonesCount}
       onPointerDown={(e) => {
         if (blockedByPortrait || orbitGlobe || !(e.target instanceof HTMLCanvasElement)) return;
         dragRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
@@ -1362,6 +1518,10 @@ export const PlanetScene: React.FC = () => {
           shadows={!orbitGlobe ? qProf.shadows : false}
           dpr={qProf.dpr}
           frameloop={paused ? 'never' : 'always'}
+          onCreated={({ gl }) => {
+            // Skip synchronous ANGLE/D3D11 gl.getProgramInfoLog() pipeline stalls on runtime compiles in production
+            gl.debug.checkShaderErrors = window.location.port === '5173';
+          }}
           gl={{
             antialias: qProf.antialias,
             powerPreference: 'high-performance',
@@ -1401,7 +1561,7 @@ export const PlanetScene: React.FC = () => {
           <SphericalPlayerRig
             active={exploreMode && !mounted && !orbitGlobe}
             orbitGlobe={orbitGlobe}
-            startLoading={assetReport.source !== 'loading'}
+            startLoading={assetReport.source !== 'loading' && !blockedByPortrait}
             paused={paused}
             macroObstacles={macroLayout.obstacles}
             compoundsRef={compoundsRef}
@@ -1516,7 +1676,7 @@ export const PlanetScene: React.FC = () => {
 
           <PlanetCastlesBundle
             quality={quality}
-            startLoading={assetReport.source !== 'loading'}
+            startLoading={assetReport.source !== 'loading' && !blockedByPortrait}
             orbitGlobe={orbitGlobe}
             renderOriginRef={renderOriginRef}
             camWorld64Ref={camWorld64Ref}
@@ -1526,6 +1686,7 @@ export const PlanetScene: React.FC = () => {
           <DiscoveryMonumentsLayer
             quality={quality}
             orbitGlobe={orbitGlobe}
+            startLoading={assetReport.source !== 'loading' && !blockedByPortrait}
             discoveredIds={discoveredIds}
             renderOriginRef={renderOriginRef}
             camWorld64Ref={camWorld64Ref}
@@ -1597,9 +1758,9 @@ export const PlanetScene: React.FC = () => {
           <PlanetPropInstances
             macroLayout={macroLayout}
             quality={quality}
-            activeRegion={region}
+            activeRegion={activeBiomeRegion}
             orbitGlobe={orbitGlobe}
-            startLoading={assetReport.source !== 'loading'}
+            startLoading={assetReport.source !== 'loading' && !blockedByPortrait}
             paused={paused}
             renderOriginRef={renderOriginRef}
             camWorld64Ref={camWorld64Ref}
@@ -1610,7 +1771,7 @@ export const PlanetScene: React.FC = () => {
           <PlanetAtmosphere
             quality={quality}
             orbitGlobe={orbitGlobe}
-            activeRegion={mounted ? liveStateRef.current.activeRegion : playerStateRef.current.activeRegion}
+            activeRegion={activeBiomeRegion}
             renderOriginRef={renderOriginRef}
             envSnapshotRef={envSnapshotRef}
             paused={paused}
@@ -1633,9 +1794,9 @@ export const PlanetScene: React.FC = () => {
           />
           <PlanetWildlifeRig
             quality={quality}
-            activeRegion={region}
+            activeRegion={activeBiomeRegion}
             orbitGlobe={orbitGlobe}
-            startLoading={assetReport.source !== 'loading'}
+            startLoading={assetReport.source !== 'loading' && !blockedByPortrait}
             paused={paused}
             macroObstacles={macroLayout.obstacles}
             liveStateRef={liveStateRef}
@@ -1748,7 +1909,7 @@ export const PlanetScene: React.FC = () => {
               }
             : undefined
         }
-        className="relative z-10 max-w-7xl mx-auto px-3 sm:px-6 pt-3 sm:pt-6 [@media(max-height:500px)]:pt-1.5 flex flex-col md:flex-row [@media(max-height:500px)]:flex-row md:items-start md:justify-between gap-2.5 sm:gap-4 pointer-events-none"
+        className={`relative ${gaitMixerOpen && !exploreMode ? 'z-30' : 'z-10'} max-w-7xl mx-auto px-3 sm:px-6 pt-3 sm:pt-6 [@media(max-height:500px)]:pt-1.5 flex flex-col md:flex-row [@media(max-height:500px)]:flex-row md:items-start md:justify-between gap-2.5 sm:gap-4 pointer-events-none`}
       >
         {!exploreMode ? (
           <div className="pointer-events-auto max-w-md lg:max-w-xl ny-panel rounded-2xl p-3 sm:p-5 [@media(max-height:500px)]:p-2.5 backdrop-blur-md">
@@ -1834,20 +1995,31 @@ export const PlanetScene: React.FC = () => {
           <div className="hidden" aria-hidden="true" />
         )}
 
-        <div
-          className={`pointer-events-auto ny-panel rounded-2xl p-2.5 sm:p-4 w-full md:w-72 lg:w-80 backdrop-blur-md space-y-2 sm:space-y-3 md:ml-auto ${
-            exploreMode ? 'hidden' : ''
-          }`}
-        >
-          <div className="flex items-center justify-between">
-            <span className="font-sub text-[10px] sm:text-[11px] font-bold tracking-[0.22em] uppercase text-gold flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5" />
-              Spherical Steed Rig
-            </span>
-            <span className="text-[11px] font-sub text-cyan-mist">
-              {assetReport.bonesCount > 0 ? `${assetReport.bonesCount} Bones Active` : 'Loading Rig...'}
-            </span>
-          </div>
+        {gaitMixerOpen && !exploreMode && (
+          <div
+            id="spherical-steed-rig-panel"
+            className="pointer-events-auto ny-panel bg-obsidian/95 shadow-2xl rounded-2xl p-2.5 sm:p-4 w-full md:w-72 lg:w-80 backdrop-blur-md space-y-2 sm:space-y-3 md:ml-auto"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-sub text-[10px] sm:text-[11px] font-bold tracking-[0.22em] uppercase text-gold flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5" />
+                Spherical Steed Rig
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-[11px] font-sub text-cyan-mist">
+                  {assetReport.bonesCount > 0 ? `${assetReport.bonesCount} Bones Active` : 'Loading Rig...'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setGaitMixerOpen(false)}
+                  aria-label="Hide steed rig panel"
+                  title="Close Spherical Steed Rig"
+                  className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 transition"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
           <div className="grid grid-cols-4 gap-1 sm:gap-1.5">
             {(['Idle', 'Walk', 'Trot', 'Gallop', 'TurnLeft', 'TurnRight', 'Stop'] as HorseGait[]).map((g) => (
               <button
@@ -1949,6 +2121,7 @@ export const PlanetScene: React.FC = () => {
             </div>
           )}
         </div>
+        )}
       </div>
 
       {/* Stage 6: Non-intrusive World Discovery Notification Banner */}
@@ -1984,9 +2157,16 @@ export const PlanetScene: React.FC = () => {
         }
         onTravelToLandmark={(lm) => {
           const actions = (window as unknown as {
-            __NYLARION_PLANET_ACTIONS__?: { placeOnFootAtGeo?: (lat: number, lon: number) => void };
+            __NYLARION_PLANET_ACTIONS__?: {
+              placeOnFootAtGeo?: (lat: number, lon: number, lookLat?: number, lookLon?: number) => void;
+            };
           }).__NYLARION_PLANET_ACTIONS__;
-          actions?.placeOnFootAtGeo?.(lm.latDeg, lm.lonDeg);
+          actions?.placeOnFootAtGeo?.(
+            lm.spawnLatDeg ?? lm.latDeg,
+            lm.spawnLonDeg ?? lm.lonDeg,
+            lm.latDeg,
+            lm.lonDeg
+          );
         }}
       />
 
@@ -2006,7 +2186,7 @@ export const PlanetScene: React.FC = () => {
       >
         <div className="max-w-7xl mx-auto ny-panel rounded-2xl p-1.5 sm:p-2.5 backdrop-blur-md flex overflow-x-auto sm:grid sm:grid-cols-5 gap-1.5 sm:gap-2">
           {Object.values(PLANET_REGIONS).map((r) => {
-            const active = region === r.id;
+            const active = activeBiomeRegion === r.id;
             return (
               <button
                 key={r.id}
@@ -2016,6 +2196,7 @@ export const PlanetScene: React.FC = () => {
                   setMounted(true);
                   setExploreMode(false);
                   setRegion(r.id);
+                  setActiveBiomeRegion(r.id);
                   playChime(1.04);
                 }}
                 className={`text-left shrink-0 min-w-[148px] sm:min-w-0 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl border transition ${

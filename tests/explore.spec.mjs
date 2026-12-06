@@ -73,7 +73,7 @@ try {
   });
 
   await page.goto(`${baseUrl}/universe`, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('text=20 Bones Active', { timeout: 25000 });
+  await page.waitForSelector('[data-horse-bones="20"]', { timeout: 25000 });
   // Allow staggered Poly Haven forest GLB batches & initial shaders to settle on SwiftShader
   await page.waitForTimeout(3000);
 
@@ -226,7 +226,7 @@ try {
   });
 
   await mPage.goto(`${baseUrl}/universe`, { waitUntil: 'domcontentloaded' });
-  await mPage.waitForSelector('text=20 Bones Active', { timeout: 25000 });
+  await mPage.waitForSelector('[data-horse-bones="20"]', { timeout: 25000 });
   await mPage.waitForTimeout(1500);
 
   // Confirm Portrait (390x844) blocks gameplay with dedicated Rotate Your Device screen

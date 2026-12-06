@@ -112,20 +112,35 @@ const OCEAN_FRAGMENT_SHADER = `
     vec3 waterCol = mix(abyssCol, midSeaCol, midT);
     waterCol = mix(waterCol, coralShallowCol, shallowT);
 
+    // Dual-layer animated sunlight caustics across shallow reefs & sandy coastlines
+    if (uSimpleOcean < 0.5 && depth < 5.5 && depth > 0.02 && uDayFactor > 0.08 && camDist < 190.0) {
+      float cMask = (1.0 - smoothstep(0.45, 5.5, depth)) * smoothstep(0.02, 0.35, depth) * (1.0 - smoothstep(110.0, 190.0, camDist));
+      float ca1 = sin(dot(radial, vec3(0.84, 0.38, -0.39)) * 22000.0 + uTime * 2.1 + rA * 1.1);
+      float ca2 = sin(dot(radial, vec3(-0.32, 0.78, 0.54)) * 27000.0 - uTime * 2.5);
+      float causticNet = smoothstep(0.55, 0.98, abs(ca1 * ca2) + 0.15 * max(0.0, ca1 + ca2));
+      waterCol += uSunColor * (causticNet * cMask * uDayFactor * vec3(0.32, 0.42, 0.38));
+    }
+
     float fresnel = pow(max(0.0, 1.0 - max(0.0, dot(viewDir, surfN))), 3.2);
-    vec3 skyReflect = mix(vec3(0.08, 0.18, 0.34), uSkyColor * 1.15, 0.75);
-    waterCol = mix(waterCol, skyReflect, fresnel * 0.56);
+    vec3 skyReflect = mix(vec3(0.08, 0.18, 0.34), uSkyColor * 1.15, 0.78);
+    waterCol = mix(waterCol, skyReflect, fresnel * 0.58);
 
     vec3 sunD = normalize(uSunDir);
     vec3 halfV = normalize(sunD + viewDir);
-    float spec = pow(max(0.0, dot(surfN, halfV)), 84.0);
+    float spec = pow(max(0.0, dot(surfN, halfV)), 88.0);
+    // Backlit turquoise-emerald wave crest subsurface scatter (SSS) + specular glint
+    float crestBand = smoothstep(0.04, 0.36, vWaveH);
+    float sssForward = pow(max(0.0, dot(viewDir, -sunD)), 2.0);
+    vec3 waveSss = vec3(0.10, 0.78, 0.68) * crestBand * (0.12 + sssForward * 0.42) * uDayFactor;
     float crestGlint = smoothstep(0.16, 0.42, vWaveH) * (0.14 + uWindStrength * 0.14);
-    waterCol += uSunColor * (spec * (0.55 + 0.7 * uDayFactor) + crestGlint);
+    waterCol += waveSss + uSunColor * (spec * (0.55 + 0.72 * uDayFactor) + crestGlint);
 
-    float foamPulse = 0.5 + 0.5 * sin(depth * 7.5 - uTime * (2.9 + uWindStrength) + rA * 1.4);
-    float shoreFoam = (1.0 - smoothstep(0.04, 1.15, depth)) * (0.4 + 0.6 * foamPulse);
+    // Cellular broken shoreline wash foam
+    float foamCell = sin(dot(radial, vec3(0.65, -0.45, 0.61)) * 18500.0 + uTime * 1.4) * cos(dot(radial, vec3(-0.55, 0.68, 0.49)) * 21000.0 - uTime * 1.7);
+    float foamPulse = clamp(0.48 + 0.40 * sin(depth * 7.5 - uTime * (2.9 + uWindStrength) + rA * 1.4) + foamCell * 0.24, 0.0, 1.0);
+    float shoreFoam = (1.0 - smoothstep(0.04, 1.25, depth)) * (0.35 + 0.65 * foamPulse);
     vec3 foamCol = mix(vec3(0.45, 0.58, 0.75), vec3(0.92, 0.97, 1.0), uDayFactor);
-    waterCol = mix(waterCol, foamCol, clamp(shoreFoam * 0.82, 0.0, 0.88));
+    waterCol = mix(waterCol, foamCol, clamp(shoreFoam * 0.84, 0.0, 0.90));
 
     if (uFogDensity > 0.00001) {
       float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * camDist * camDist);

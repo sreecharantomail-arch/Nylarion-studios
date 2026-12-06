@@ -585,11 +585,54 @@ export const ROYAL_CITADEL_SPEC: CompoundLayoutSpec = (() => {
   );
 
   // Outer Village Cottage Hitboxes (Southwest Artisan Village outside West Gatehouse)
+  // Independent oriented masonry plinth bounds (6.06 m × 5.26 m × slot scale)
+  const pushRotatedCottageWalls = (cx: number, cz: number, scale: number, rotY: number) => {
+    const halfW = 3.03 * scale;
+    const halfD = 2.63 * scale;
+    const edgeR = 0.55 * scale;
+    const innerX = Math.max(0.25, halfW - edgeR);
+    const innerZ = Math.max(0.25, halfD - edgeR);
+    const coreR = Math.max(edgeR, halfD);
+    const coreX = Math.max(0.2, halfW - coreR * 0.65);
+    const cosY = Math.cos(rotY);
+    const sinY = Math.sin(rotY);
+    const toWorld = (lx: number, lz: number): [number, number] => [
+      Number((cx + lx * cosY + lz * sinY).toFixed(3)),
+      Number((cz - lx * sinY + lz * cosY).toFixed(3)),
+    ];
+    const pushLocalSeg = (lx0: number, lz0: number, lx1: number, lz1: number, halfThick: number) => {
+      const [x0, z0] = toWorld(lx0, lz0);
+      const [x1, z1] = toWorld(lx1, lz1);
+      walls.push({ x0, z0, x1, z1, halfThick: Number(halfThick.toFixed(3)), minY: -1.5, maxY: 6.5 });
+    };
+    pushLocalSeg(-innerX, -innerZ, innerX, -innerZ, edgeR);
+    pushLocalSeg(-innerX, innerZ, innerX, innerZ, edgeR);
+    pushLocalSeg(-innerX, -innerZ, -innerX, innerZ, edgeR);
+    pushLocalSeg(innerX, -innerZ, innerX, innerZ, edgeR);
+    pushLocalSeg(-coreX, 0, coreX, 0, coreR);
+  };
+  pushRotatedCottageWalls(-44, 24, 1.04, 0.25);  // Blacksmith Workshop
+  pushRotatedCottageWalls(-56, 31, 1.0, -0.35);  // Village Bakery
+  pushRotatedCottageWalls(-33, 33, 0.96, 0.15);  // Weaver's House
+  pushRotatedCottageWalls(-50, 14, 0.92, -0.2);  // Gate Ward Cottage
   walls.push(
-    { x0: -48, z0: 21, x1: -40, z1: 27, halfThick: 2.6, minY: -1, maxY: 6 }, // Blacksmith
-    { x0: -60, z0: 28, x1: -53, z1: 35, halfThick: 2.6, minY: -1, maxY: 6 }, // Bakery
-    { x0: -36, z0: 30, x1: -29, z1: 37, halfThick: 2.6, minY: -1, maxY: 6 }, // Weaver
-    { x0: -70, z0: -32, x1: -61, z1: -24, halfThick: 3.0, minY: -1, maxY: 7 } // Farmstead Granary
+    { x0: -70, z0: -32, x1: -61, z1: -24, halfThick: 3.0, minY: -1, maxY: 7 }, // Farmstead Granary
+    // Courtyard Fountain Basin + Charter Obelisk
+    { x0: -13.0, z0: 0.0, x1: -13.0, z1: 0.0, halfThick: 3.45, minY: -0.5, maxY: 4.8 },
+    { x0: -5.8, z0: 0.0, x1: -5.8, z1: 0.0, halfThick: 1.25, minY: -0.5, maxY: 8.5 },
+    // Village Market Stalls, Well, Forge & Watchtower
+    { x0: -37.2, z0: 12.5, x1: -33.8, z1: 12.5, halfThick: 1.05, minY: -2, maxY: 4.5 },
+    { x0: -42.2, z0: 12.5, x1: -38.8, z1: 12.5, halfThick: 1.05, minY: -2, maxY: 4.5 },
+    { x0: -42.5, z0: 17.5, x1: -42.5, z1: 17.5, halfThick: 1.55, minY: -2, maxY: 4.5 },
+    { x0: -39.5, z0: 19.2, x1: -36.5, z1: 21.8, halfThick: 1.2, minY: -2, maxY: 6.0 },
+    { x0: -88.0, z0: -11.0, x1: -88.0, z1: -11.0, halfThick: 2.9, minY: -4, maxY: 16.0 },
+    // Royal Garden Marble Gazebo Perimeter Columns (center pavilion stays walkable!)
+    ...[0, 1, 2, 3, 4, 5].map((idx) => {
+      const th = (idx / 6) * Math.PI * 2;
+      const cx = +(66 + Math.cos(th) * 3.6).toFixed(2);
+      const cz = +(-12 + Math.sin(th) * 3.6).toFixed(2);
+      return { x0: cx, z0: cz, x1: cx, z1: cz, halfThick: 0.42, minY: -1, maxY: 6.5 };
+    })
   );
 
   const interactables: CastleInteractable[] = [
@@ -1050,7 +1093,11 @@ export const FORGOTTEN_KEEP_SPEC: CompoundLayoutSpec = (() => {
     { x0: 42.6, z0: -7.2, x1: 42.6, z1: 16.0, halfThick: 0.55, minY: -5.6, maxY: -0.45 },
     { x0: 42.6, z0: 20.5, x1: 42.6, z1: 24.6, halfThick: 0.55, minY: -5.6, maxY: -0.45 },
     { x0: 20.4, z0: 12.2, x1: 20.4, z1: 24.6, halfThick: 0.55, minY: -5.6, maxY: -0.45 },
-    { x0: 20.4, z0: 24.6, x1: 42.6, z1: 24.6, halfThick: 0.55, minY: -5.6, maxY: -0.45 }
+    { x0: 20.4, z0: 24.6, x1: 42.6, z1: 24.6, halfThick: 0.55, minY: -5.6, maxY: -0.45 },
+    // NW Guard Outpost & Ruined Bridge Stone Parapet Rails (safe walkway [-2.7..+2.7])
+    { x0: -52.0, z0: 14.0, x1: -52.0, z1: 14.0, halfThick: 2.9, minY: -4.0, maxY: 12.0 },
+    { x0: -48.5, z0: -3.15, x1: -22.5, z1: -3.15, halfThick: 0.35, minY: -2.6, maxY: 1.8 },
+    { x0: -48.5, z0: 3.15, x1: -22.5, z1: 3.15, halfThick: 0.35, minY: -2.6, maxY: 1.8 }
   );
 
   const interactables: CastleInteractable[] = [

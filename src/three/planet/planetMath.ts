@@ -93,7 +93,14 @@ export type PlanetAssetKey =
   | 'coastal_coral_cluster'
   | 'coastal_shell'
   | 'harbor_pier'
-  | 'harbor_ship';
+  | 'harbor_ship'
+  // Five-Biome Natural Groundcover Grass & Oasis Sedge Clumps
+  | 'grass_emerald'
+  | 'grass_desert_steppe'
+  | 'grass_oasis_reed'
+  | 'grass_frost_tundra'
+  | 'grass_coastal_marram'
+  | 'grass_alpine';
 
 export const PLANET_ASSET_PATHS: Record<PlanetAssetKey, string> = {
   forest_pine: '/models/forest/pine_hero_01.glb',
@@ -138,6 +145,13 @@ export const PLANET_ASSET_PATHS: Record<PlanetAssetKey, string> = {
   coastal_shell: '/models/planet/coral_shell_relic.glb',
   harbor_pier: '/models/planet/harbor_wooden_pier.glb',
   harbor_ship: '/models/planet/royal_harbor_ship.glb',
+
+  grass_emerald: '/models/planet/grass/grass_emerald_clump.glb',
+  grass_desert_steppe: '/models/planet/grass/grass_desert_steppe.glb',
+  grass_oasis_reed: '/models/planet/grass/grass_oasis_reed.glb',
+  grass_frost_tundra: '/models/planet/grass/grass_frost_tundra.glb',
+  grass_coastal_marram: '/models/planet/grass/grass_coastal_marram.glb',
+  grass_alpine: '/models/planet/grass/grass_alpine_tuft.glb',
 };
 
 export interface PlanetPropPlacement {
@@ -682,19 +696,34 @@ export function cubeFaceUvToSphereDir(face: number, u: number, v: number): [numb
   return [sx * inv, sy * inv, sz * inv];
 }
 
-/** Inverse project a unit vector onto candidate cube faces' approximate (u, v) for spatial grid queries. */
-export function sphereDirToCubeFaceUv(face: number, dir: THREE.Vector3): [number, number, number] {
+function gnomonicUv(face: number, x: number, y: number, z: number): [number, number, number] {
   let primary = 1, rawU = 0, rawV = 0;
   switch (face) {
-    case 0: primary = dir.x; rawU = -dir.z; rawV = dir.y; break;
-    case 1: primary = -dir.x; rawU = dir.z; rawV = dir.y; break;
-    case 2: primary = dir.y; rawU = dir.x; rawV = -dir.z; break;
-    case 3: primary = -dir.y; rawU = dir.x; rawV = dir.z; break;
-    case 4: primary = dir.z; rawU = dir.x; rawV = dir.y; break;
-    default: primary = -dir.z; rawU = -dir.x; rawV = dir.y; break;
+    case 0: primary = x; rawU = -z; rawV = y; break;
+    case 1: primary = -x; rawU = z; rawV = y; break;
+    case 2: primary = y; rawU = x; rawV = -z; break;
+    case 3: primary = -y; rawU = x; rawV = z; break;
+    case 4: primary = z; rawU = x; rawV = y; break;
+    default: primary = -z; rawU = -x; rawV = y; break;
   }
   const denom = Math.max(0.15, primary);
   return [primary, rawU / denom, rawV / denom];
+}
+
+/** Inverse project a unit vector onto candidate cube faces' equal-area (u, v) for exact cell queries. */
+export function sphereDirToCubeFaceUv(face: number, dir: THREE.Vector3): [number, number, number] {
+  const [primary, targetU, targetV] = gnomonicUv(face, dir.x, dir.y, dir.z);
+  let u = Math.max(-1.6, Math.min(1.6, targetU));
+  let v = Math.max(-1.6, Math.min(1.6, targetV));
+  if (primary > 0.25) {
+    for (let iter = 0; iter < 4; iter++) {
+      const [sx, sy, sz] = cubeFaceUvToSphereDir(face, u, v);
+      const [, su, sv] = gnomonicUv(face, sx, sy, sz);
+      u = Math.max(-1.6, Math.min(1.6, u + (targetU - su)));
+      v = Math.max(-1.6, Math.min(1.6, v + (targetV - sv)));
+    }
+  }
+  return [primary, u, v];
 }
 
 /** Active regional telemetry identity resolved directly from surface biome & geography on S^2. */
@@ -703,7 +732,7 @@ export function getPlanetRegionAtDir(dir: THREE.Vector3): PlanetRegionId {
   if (surf.height < -0.8 && surf.oasisBowl < 0.3) return 'sapphire-ocean';
   if (surf.biomes.frozen > 0.48 || Math.abs(dir.y) > 0.72) return 'frozen-glacier';
   if (surf.biomes.mountainRock > 0.52) return 'mountain-caverns';
-  if (surf.biomes.desert > 0.45) return 'desert-dunes';
+  if (surf.biomes.desert > 0.45 || surf.oasisBowl > 0.15) return 'desert-dunes';
   if (dir.dot(LANDMARKS_GEO.sapphireSpawn) > 0.88 && surf.height < 18.0) return 'sapphire-ocean';
   return 'forest-royal';
 }
@@ -726,6 +755,8 @@ export function generatePlanetMacroLayout(): PlanetMacroLayout {
     frozen_snow_pine: [], frozen_glacier_spire: [],
     coastal_cliff: [], coastal_cliff_arch: [], coastal_reef_shelf: [], coastal_island_tree: [],
     coastal_reef_rock: [], coastal_coral_cluster: [], coastal_shell: [], harbor_pier: [], harbor_ship: [],
+    grass_emerald: [], grass_desert_steppe: [], grass_oasis_reed: [],
+    grass_frost_tundra: [], grass_coastal_marram: [], grass_alpine: [],
   };
 
   const obstacles: PlanetObstacle[] = [];
@@ -798,12 +829,29 @@ export function generatePlanetMacroLayout(): PlanetMacroLayout {
     placeProp('desert_cliff', tangentOffset(LANDMARKS_GEO.desertMesa, Math.cos(ang) * rad, Math.sin(ang) * rad), 2.4 + rand() * 1.1, rand() * Math.PI * 2, -2.5, 9.5);
   }
 
-  // Oasis Palm Ring cleanly circling the turquoise Oasis basin
+  // Oasis Palm Ring cleanly circling dry sandy banks around the turquoise Oasis lagoon (never submerged!)
   for (let i = 0; i < 12; i++) {
     const a = (i / 12) * Math.PI * 2;
-    const r = 68 + (i % 3) * 18;
-    placeProp('oasis_palm', tangentOffset(LANDMARKS_GEO.desertOasis, Math.cos(a) * r, Math.sin(a) * r), 2.1 + rand() * 0.65, rand() * Math.PI * 2, -0.35, 1.1);
-    placeProp('oasis_fern', tangentOffset(LANDMARKS_GEO.desertOasis, Math.cos(a + 0.25) * (r - 12), Math.sin(a + 0.25) * (r - 12)), 1.65, a, -0.1, 0);
+    let placedDir: THREE.Vector3 | null = null;
+    for (let rProbe = 72 + (i % 3) * 16; rProbe <= 290; rProbe += 12) {
+      const cand = tangentOffset(LANDMARKS_GEO.desertOasis, Math.cos(a) * rProbe, Math.sin(a) * rProbe);
+      const cs = samplePlanetSurface(cand.x, cand.y, cand.z);
+      if (cs.height >= 0.58 && cs.height <= 6.2) {
+        const cn = samplePlanetNormal(cand.x, cand.y, cand.z);
+        if (1.0 - Math.max(0, cn.dot(cand)) < 0.22) {
+          placedDir = cand;
+          break;
+        }
+      }
+    }
+    if (placedDir) {
+      placeProp('oasis_palm', placedDir, 2.0 + rand() * 0.55, rand() * Math.PI * 2, -0.22, 1.1);
+    }
+    const fernDir = tangentOffset(LANDMARKS_GEO.desertOasis, Math.cos(a + 0.25) * 62, Math.sin(a + 0.25) * 62);
+    const fsSurf = samplePlanetSurface(fernDir.x, fernDir.y, fernDir.z);
+    if (fsSurf.height >= 0.16 && fsSurf.height <= 4.5) {
+      placeProp('oasis_fern', fernDir, 1.55, a, -0.06, 0);
+    }
   }
 
   // 4. Bipolar Glacier Spires & Highland Lake (North Arctic + South Antarctic Polar Crowns!)
@@ -822,12 +870,12 @@ export function generatePlanetMacroLayout(): PlanetMacroLayout {
   // 5. Mountain Cavern Pass & Alpine Massif Monuments flanking the WNW alpine corridor
   const passC = LANDMARKS_GEO.mountainPassSpawn;
   for (const [ex, ny, sc, tp, dyOff] of [
-    [-125, -45, 1.35, 'mountain_massif', -8.5],
-    [-110, 125, 1.4, 'mountain_massif', -8.5],
-    [-85, 78, 1.9, 'mountain_cavern_cliff', -5.2],
-    [-92, -32, 1.85, 'mountain_cavern_cliff', -5.2],
-    [-46, 26, 9.0, 'mountain_root_arch', -0.4],
-    [-78, 48, 9.6, 'mountain_root_arch', -0.45],
+    [-125, -45, 1.35, 'mountain_massif', -6.2],
+    [-110, 125, 1.4, 'mountain_massif', -6.2],
+    [-85, 78, 1.65, 'mountain_cavern_cliff', -1.8],
+    [-92, -32, 1.6, 'mountain_cavern_cliff', -1.8],
+    [-46, 26, 3.6, 'mountain_root_arch', -0.18],
+    [-78, 48, 3.9, 'mountain_root_arch', -0.2],
   ] as const) {
     placeProp(tp, tangentOffset(passC, ex, ny), sc, rand() * Math.PI * 2, dyOff, tp === 'mountain_root_arch' ? 0 : 7.5);
   }
@@ -942,7 +990,101 @@ export function getActivePropCells(centerDir: THREE.Vector3, radiusMeters: numbe
       }
     }
   }
+  cells.sort((a, b) => a.centerDir.distanceToSquared(centerDir) - b.centerDir.distanceToSquared(centerDir));
   return cells;
+}
+
+function buildLocalProjBasis(anchorRaw: THREE.Vector3) {
+  const anchor = anchorRaw.clone().normalize();
+  const ref = Math.abs(anchor.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+  const axisX = new THREE.Vector3().crossVectors(ref, anchor).normalize();
+  const axisZ = new THREE.Vector3().crossVectors(axisX, anchor).normalize();
+  return { anchor, axisX, axisZ };
+}
+
+const ROYAL_EXCL_BASIS = buildLocalProjBasis(LANDMARKS_GEO.royalCitadel);
+const KEEP_EXCL_BASIS = buildLocalProjBasis(LANDMARKS_GEO.ancientKeep);
+
+// Clear discs around all named monuments, shrines, cairns, caravan camps & observatories (no circular import)
+const MONUMENT_EXCL_DIRS: Array<{ dir: THREE.Vector3; radM: number }> = [
+  { dir: latLonDegToVec(11.45, -2.55), radM: 13 }, // emerald_mossglen_shrine
+  { dir: latLonDegToVec(10.65, 69.38), radM: 16 }, // desert_caravan_outpost
+  { dir: LANDMARKS_GEO.desertMesa, radM: 18 },     // desert_mesa_overlook
+  { dir: latLonDegToVec(-5.5, 85.4), radM: 13 },   // desert_sundial_secret
+  { dir: LANDMARKS_GEO.northFrozenSpawn, radM: 14 },
+  { dir: latLonDegToVec(74.7, 25.1), radM: 15 },   // frostcrown_polar_observatory
+  { dir: LANDMARKS_GEO.northPole, radM: 16 },
+  { dir: LANDMARKS_GEO.southPole, radM: 16 },
+  { dir: latLonDegToVec(9.6, -31.1), radM: 14 },   // sapphire_lighthouse_beacon
+  { dir: latLonDegToVec(10.95, -31.05), radM: 14 },// sapphire_tide_shrine
+  { dir: LANDMARKS_GEO.islandAtollA, radM: 15 },   // sapphire_deep_reef_atoll
+  { dir: latLonDegToVec(12.6, 26.75), radM: 14 },  // mountain_cloud_monastery
+  { dir: latLonDegToVec(11.45, 25.35), radM: 13 }, // mountain_ancient_stone_arch
+  { dir: latLonDegToVec(12.35, 25.25), radM: 13 }, // mountain_crystal_grotto_secret
+  { dir: LANDMARKS_GEO.harborShip1, radM: 16 },
+  { dir: LANDMARKS_GEO.harborShip2, radM: 15 },
+];
+
+const _exclDelta = new THREE.Vector3();
+const _grassRefY = new THREE.Vector3(0, 1, 0);
+const _grassRefX = new THREE.Vector3(1, 0, 0);
+const _grassTx = new THREE.Vector3();
+const _grassTz = new THREE.Vector3();
+const _grassSubD = new THREE.Vector3();
+
+function distPointToSeg2D(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const abx = bx - ax;
+  const abz = bz - az;
+  const lenSq = abx * abx + abz * abz || 1;
+  const t = Math.max(0, Math.min(1, ((px - ax) * abx + (pz - az) * abz) / lenSq));
+  return Math.hypot(px - (ax + abx * t), pz - (az + abz * t));
+}
+
+function isInsideBuiltOrRoadExclusion(d: THREE.Vector3): boolean {
+  for (let i = 0; i < MONUMENT_EXCL_DIRS.length; i++) {
+    if (d.distanceTo(MONUMENT_EXCL_DIRS[i].dir) < MONUMENT_EXCL_DIRS[i].radM / PLANET_SEA_RADIUS) {
+      return true;
+    }
+  }
+
+  // Royal Citadel approach causeway, individual village footprints, farmstead, walls, interiors & gardens
+  if (d.distanceTo(ROYAL_EXCL_BASIS.anchor) < 145 / PLANET_SEA_RADIUS) {
+    _exclDelta.copy(d).sub(ROYAL_EXCL_BASIS.anchor);
+    const lx = _exclDelta.dot(ROYAL_EXCL_BASIS.axisX) * PLANET_SEA_RADIUS;
+    const lz = _exclDelta.dot(ROYAL_EXCL_BASIS.axisZ) * PLANET_SEA_RADIUS;
+    if (lx >= -96 && lx <= -18 && Math.abs(lz) <= 5.8) return true; // Causeway road & curbs
+    if (Math.hypot(lx + 88, lz + 11) <= 7.2) return true; // Roadside Watchtower
+    if (distPointToSeg2D(lx, lz, -24, 6.5, -54, 28) <= 4.3) return true; // SW Village spur road
+    if (distPointToSeg2D(lx, lz, -27, -9, -62, -25) <= 4.3) return true; // NW Farmstead road
+    // Exact Village cottages (`Blacksmith`, `Bakery`, `Weaver`, `Gate Ward`), plaza well/market/forge & Farmstead buildings
+    if (Math.hypot(lx + 44, lz - 24) <= 6.8) return true; // Blacksmith workshop
+    if (Math.hypot(lx + 56, lz - 31) <= 6.6) return true; // Bakery
+    if (Math.hypot(lx + 33, lz - 33) <= 6.4) return true; // Weaver house
+    if (Math.hypot(lx + 50, lz - 14) <= 6.3) return true; // Gate Ward cottage
+    if (Math.hypot(lx + 39, lz - 16.5) <= 7.8) return true; // Market stalls + Well + Forge square
+    if (Math.hypot(lx + 65.5, lz + 28) <= 7.2) return true; // Granary barn
+    if (Math.hypot(lx + 57.5, lz + 26.5) <= 4.6) return true; // Haystacks
+    if (lx >= -25 && lx <= 47 && lz >= -42.0 && lz <= 25.0) return true; // Inner Citadel courtyard, palace & stables
+    if (lx >= 42 && lx <= 86 && lz >= -26.0 && lz <= 29.0) return true; // East Formal Gardens, gazebo & reflection pond
+  }
+
+  // Forgotten Keep bridge, graveyard, outpost, fortress walls, crypt & tunnel
+  if (d.distanceTo(KEEP_EXCL_BASIS.anchor) < 105 / PLANET_SEA_RADIUS) {
+    _exclDelta.copy(d).sub(KEEP_EXCL_BASIS.anchor);
+    const lx = _exclDelta.dot(KEEP_EXCL_BASIS.axisX) * PLANET_SEA_RADIUS;
+    const lz = _exclDelta.dot(KEEP_EXCL_BASIS.axisZ) * PLANET_SEA_RADIUS;
+    if (lx >= -64 && lx <= -19 && Math.abs(lz) <= 5.6) return true; // Ruined bridge & causeway
+    if (lx >= -59 && lx <= -20 && lz >= -31.0 && lz <= 21.0) return true; // Graveyard & outpost tower
+    if (lx >= -25 && lx <= 72 && lz >= -25.0 && lz <= 26.0) return true; // Fortress bailey, crypt & tunnel
+  }
+
+  // Mountain Divide central pass roadway corridor & cairn clearing
+  if (d.distanceTo(LANDMARKS_GEO.mountainPassSpawn) < 38 / PLANET_SEA_RADIUS) {
+    _exclDelta.copy(d).sub(LANDMARKS_GEO.mountainPassSpawn);
+    if (_exclDelta.length() * PLANET_SEA_RADIUS < 12.5) return true;
+  }
+
+  return false;
 }
 
 /** Deterministic seeded vegetation, boulders, snow pines, coral & cliff instances for one ~187m cell. */
@@ -993,12 +1135,14 @@ export function samplePropCellPlacements(
     { dir: LANDMARKS_GEO.royalCitadel, rad: 92 },
     { dir: LANDMARKS_GEO.ancientKeep, rad: 62 },
     { dir: LANDMARKS_GEO.desertSpawn, rad: 16 },
-    { dir: LANDMARKS_GEO.desertRuinTerrace, rad: 18 },
+    { dir: LANDMARKS_GEO.desertRuinTerrace, rad: 19 },
     { dir: LANDMARKS_GEO.northFrozenSpawn, rad: 15 },
     { dir: LANDMARKS_GEO.sapphireSpawn, rad: 16 },
-    { dir: LANDMARKS_GEO.harborPier, rad: 22 },
+    { dir: LANDMARKS_GEO.harborPier, rad: 25 },
     { dir: LANDMARKS_GEO.mountainPassSpawn, rad: 18 },
   ];
+
+  const cellObsDirs: Array<{ dir: THREE.Vector3; radChord: number }> = [];
 
   const baseCount = Math.max(14, Math.round(58 * densityFactor));
   for (let i = 0; i < baseCount; i++) {
@@ -1025,16 +1169,27 @@ export function samplePropCellPlacements(
       continue;
     }
 
-    // Coastal Shorelines (`-0.8 m..+10 m`)
+    // Coastal & Oasis Shorelines (`-0.8 m..+10 m`: palms strictly anchored on dry/damp banks >= +0.48 m)
     if (surf.height > -0.8 && surf.height <= 10.0 && surf.biomes.frozen < 0.4) {
       if (surf.biomes.desert > 0.35 && surf.oasisBowl > 0.25) {
-        if (roll < 0.48) pushItem('oasis_palm', d, 1.9 + rand() * 0.7, yaw, -0.3, 1.0);
-        else pushItem('oasis_fern', d, 1.5 + rand() * 0.6, yaw, -0.08, 0);
+        if (roll < 0.48 && surf.height >= 0.48 && slopeSin < 0.20) {
+          pushItem('oasis_palm', d, 1.85 + rand() * 0.6, yaw, -0.22, 1.0);
+          cellObsDirs.push({ dir: d, radChord: 1.8 / PLANET_SEA_RADIUS });
+        } else if (surf.height >= 0.14 && slopeSin < 0.24) {
+          pushItem('oasis_fern', d, 1.45 + rand() * 0.55, yaw, -0.06, 0);
+        }
       } else if (surf.biomes.beachSand > 0.35 || surf.biomes.forest > 0.2) {
-        if (roll < 0.32) pushItem('coastal_island_tree', d, 1.2 + rand() * 0.5, yaw, -0.35, 1.2);
-        else if (roll < 0.58) pushItem('coastal_shell', d, 1.1 + rand() * 0.7, yaw, -0.06, 0);
-        else if (roll < 0.85) pushItem('oasis_fern', d, 1.45 + rand() * 0.6, yaw, -0.06, 0);
-        else if (slopeSin < 0.18) pushItem('coastal_reef_shelf', d, 0.45 + rand() * 0.25, yaw, -0.55, 1.8, true, true);
+        if (roll < 0.32 && surf.height >= 0.48) {
+          pushItem('coastal_island_tree', d, 1.2 + rand() * 0.5, yaw, -0.35, 1.2);
+          cellObsDirs.push({ dir: d, radChord: 1.9 / PLANET_SEA_RADIUS });
+        } else if (roll < 0.58) {
+          pushItem('coastal_shell', d, 1.1 + rand() * 0.7, yaw, -0.06, 0);
+        } else if (roll < 0.85 && surf.height >= 0.12) {
+          pushItem('oasis_fern', d, 1.45 + rand() * 0.6, yaw, -0.06, 0);
+        } else if (slopeSin < 0.18) {
+          pushItem('coastal_reef_shelf', d, 0.45 + rand() * 0.25, yaw, -0.55, 1.8, true, true);
+          cellObsDirs.push({ dir: d, radChord: 2.6 / PLANET_SEA_RADIUS });
+        }
       }
       continue;
     }
@@ -1046,39 +1201,195 @@ export function samplePropCellPlacements(
       if (surf.frozenLakeMask > 0.45) continue;
       if (surf.height < 210 && roll < 0.48) {
         pushItem('frozen_snow_pine', d, 0.95 + rand() * 0.45, yaw, -0.45, 1.25);
+        cellObsDirs.push({ dir: d, radChord: 2.0 / PLANET_SEA_RADIUS });
       } else if (roll < 0.80) {
         pushItem('frozen_glacier_spire', d, 1.4 + rand() * 0.85, yaw, -0.85, 2.2);
+        cellObsDirs.push({ dir: d, radChord: 3.1 / PLANET_SEA_RADIUS });
       } else if (slopeSin < 0.22) {
         pushItem('mountain_boulder', d, 1.25 + rand() * 0.65, yaw, -0.45, 1.4, true, true);
+        cellObsDirs.push({ dir: d, radChord: 2.2 / PLANET_SEA_RADIUS });
       }
       continue;
     }
 
     // Desert Dunes & Mesas
     if (surf.biomes.desert > 0.45) {
-      if (roll < 0.22) pushItem('desert_quiver_tree', d, 1.2 + rand() * 0.5, yaw, -0.35, 1.0);
-      else if (roll < 0.50) pushItem('desert_scrub_bush', d, 1.2 + rand() * 0.6, yaw, -0.14, 0);
-      else if (roll < 0.76) pushItem('desert_dry_bush', d, 1.25 + rand() * 0.65, yaw, -0.12, 0);
-      else if (slopeSin < 0.24) pushItem('desert_boulder', d, 1.2 + rand() * 0.65, yaw, -0.45, 1.35, true, true);
+      if (roll < 0.22) {
+        pushItem('desert_quiver_tree', d, 1.2 + rand() * 0.5, yaw, -0.35, 1.0);
+        cellObsDirs.push({ dir: d, radChord: 1.8 / PLANET_SEA_RADIUS });
+      } else if (roll < 0.50) {
+        pushItem('desert_scrub_bush', d, 1.2 + rand() * 0.6, yaw, -0.14, 0);
+      } else if (roll < 0.76) {
+        pushItem('desert_dry_bush', d, 1.25 + rand() * 0.65, yaw, -0.12, 0);
+      } else if (slopeSin < 0.24) {
+        pushItem('desert_boulder', d, 1.2 + rand() * 0.65, yaw, -0.45, 1.35, true, true);
+        cellObsDirs.push({ dir: d, radChord: 2.2 / PLANET_SEA_RADIUS });
+      }
       continue;
     }
 
-    // Alpine Cordillera & Mountain Passes
+    // Alpine Cordillera & Mountain Passes (well-scaled crags, boulders, conifers & modest roots)
     if (surf.biomes.mountainRock > 0.52) {
-      if (roll < 0.28) pushItem('mountain_crag', d, 1.65 + rand() * 0.85, yaw, -1.2, 3.2);
-      else if (roll < 0.44 && slopeSin < 0.20) pushItem('mountain_root_arch', d, 6.2 + rand() * 3.0, yaw, -0.45, 0, false, true);
-      else if (roll < 0.72) pushItem('forest_pine', d, 0.92 + rand() * 0.38, yaw, -0.45, 1.15);
-      else if (slopeSin < 0.24) pushItem('mountain_boulder', d, 1.45 + rand() * 0.7, yaw, -0.45, 1.4, true, true);
+      if (roll < 0.32) {
+        pushItem('mountain_crag', d, 1.65 + rand() * 0.85, yaw, -1.0, 3.2);
+        cellObsDirs.push({ dir: d, radChord: 4.0 / PLANET_SEA_RADIUS });
+      } else if (roll < 0.42 && slopeSin < 0.18) {
+        pushItem('mountain_root_arch', d, 2.4 + rand() * 1.1, yaw, -0.14, 0, false, true);
+      } else if (roll < 0.70) {
+        pushItem('forest_pine', d, 0.92 + rand() * 0.38, yaw, -0.45, 1.15);
+        cellObsDirs.push({ dir: d, radChord: 1.9 / PLANET_SEA_RADIUS });
+      } else if (slopeSin < 0.24) {
+        pushItem('mountain_boulder', d, 1.45 + rand() * 0.7, yaw, -0.40, 1.4, true, true);
+        cellObsDirs.push({ dir: d, radChord: 2.3 / PLANET_SEA_RADIUS });
+      }
       continue;
     }
 
     // Emerald Forest & Woodlands (excluded strictly from desert flats; keep lightweight pine/fir dominance)
     if (surf.biomes.forest > 0.30 && surf.biomes.desert < 0.14) {
-      if (roll < 0.38) pushItem('forest_pine', d, 0.95 + rand() * 0.42, yaw, -0.45, 1.25);
-      else if (roll < 0.62) pushItem('forest_fir', d, 0.90 + rand() * 0.40, yaw, -0.45, 1.25);
-      else if (roll < 0.68) pushItem('forest_jacaranda', d, 0.95 + rand() * 0.38, yaw, -0.4, 1.35);
-      else if (roll < 0.85) pushItem('forest_shrub', d, 1.35 + rand() * 0.5, yaw, -0.1, 0);
-      else pushItem('forest_fern', d, 1.45 + rand() * 0.55, yaw, -0.06, 0);
+      if (roll < 0.38) {
+        pushItem('forest_pine', d, 0.95 + rand() * 0.42, yaw, -0.45, 1.25);
+        cellObsDirs.push({ dir: d, radChord: 2.0 / PLANET_SEA_RADIUS });
+      } else if (roll < 0.62) {
+        pushItem('forest_fir', d, 0.90 + rand() * 0.40, yaw, -0.45, 1.25);
+        cellObsDirs.push({ dir: d, radChord: 2.0 / PLANET_SEA_RADIUS });
+      } else if (roll < 0.68) {
+        pushItem('forest_jacaranda', d, 0.95 + rand() * 0.38, yaw, -0.4, 1.35);
+        cellObsDirs.push({ dir: d, radChord: 2.2 / PLANET_SEA_RADIUS });
+      } else if (roll < 0.85) {
+        pushItem('forest_shrub', d, 1.35 + rand() * 0.5, yaw, -0.1, 0);
+      } else {
+        pushItem('forest_fern', d, 1.45 + rand() * 0.55, yaw, -0.06, 0);
+      }
+    }
+  }
+
+  // Clear tight starting stance for grass while keeping exact road/building/monument exclusions
+  const grassSpawnClear = [
+    { dir: LANDMARKS_GEO.forestSpawn, rad: 4.5 },
+    { dir: LANDMARKS_GEO.desertSpawn, rad: 4.5 },
+    { dir: LANDMARKS_GEO.northFrozenSpawn, rad: 4.5 },
+    { dir: LANDMARKS_GEO.sapphireSpawn, rad: 4.5 },
+    { dir: LANDMARKS_GEO.mountainPassSpawn, rad: 6.5 },
+  ];
+
+  // Dedicated Natural Five-Biome Grass & Oasis Sedge Pass (organic tuft drifts; strictly respecting roads, buildings, plazas, water & slope guards)
+  const spawnCluster = (
+    key: PlanetAssetKey,
+    centerD: THREE.Vector3,
+    clusterSize: number,
+    spreadM: number,
+    minScale: number,
+    maxScale: number,
+    yOff: number
+  ) => {
+    const tRef = Math.abs(centerD.y) < 0.9 ? _grassRefY : _grassRefX;
+    _grassTx.crossVectors(tRef, centerD).normalize();
+    _grassTz.crossVectors(_grassTx, centerD).normalize();
+    for (let k = 0; k < clusterSize; k++) {
+      let sd = centerD;
+      if (k > 0) {
+        const ang = rand() * Math.PI * 2;
+        const rM = (0.45 + rand() * 0.75) * spreadM;
+        _grassSubD
+          .copy(centerD)
+          .addScaledVector(_grassTx, (Math.cos(ang) * rM) / PLANET_SEA_RADIUS)
+          .addScaledVector(_grassTz, (Math.sin(ang) * rM) / PLANET_SEA_RADIUS)
+          .normalize();
+        sd = _grassSubD;
+        if (grassSpawnClear.some((kc) => kc.dir.distanceTo(sd) < kc.rad / PLANET_SEA_RADIUS)) continue;
+        if (isInsideBuiltOrRoadExclusion(sd)) continue;
+        if (cellObsDirs.some((obs) => obs.dir.distanceTo(sd) < obs.radChord)) continue;
+        const subSurf = samplePlanetSurface(sd.x, sd.y, sd.z);
+        if (subSurf.height <= 0.14 || (subSurf.height <= 0.35 && subSurf.oasisBowl <= 0.22)) continue;
+        const subNorm = samplePlanetNormal(sd.x, sd.y, sd.z);
+        if (1.0 - Math.max(0, subNorm.dot(sd)) >= 0.16) continue;
+      }
+      const yaw = rand() * Math.PI * 2;
+      const sc = minScale + rand() * (maxScale - minScale);
+      pushItem(key, sd, sc, yaw, yOff, 0, false, true);
+    }
+  };
+
+  const grassPatches = Math.max(48, Math.round(185 * densityFactor));
+  for (let gi = 0; gi < grassPatches; gi++) {
+    const u = ((cell.ix + rand()) / res) * 2 - 1;
+    const v = ((cell.iy + rand()) / res) * 2 - 1;
+    const [dx, dy, dz] = cubeFaceUvToSphereDir(cell.face, u, v);
+    const d = new THREE.Vector3(dx, dy, dz);
+
+    if (grassSpawnClear.some((kc) => kc.dir.distanceTo(d) < kc.rad / PLANET_SEA_RADIUS)) continue;
+    if (isInsideBuiltOrRoadExclusion(d)) continue;
+    if (cellObsDirs.some((obs) => obs.dir.distanceTo(d) < obs.radChord)) continue;
+
+    const surf = samplePlanetSurface(dx, dy, dz);
+    if (surf.height <= 0.14 || (surf.height <= 0.35 && surf.oasisBowl <= 0.22)) continue; // never underwater (allow oasis shallow cattail reeds down to +0.14 m)
+
+    const norm = samplePlanetNormal(dx, dy, dz);
+    const slopeSin = 1.0 - Math.max(0, norm.dot(d));
+    if (slopeSin >= 0.16) continue; // never on vertical cliff walls or steep ridges
+
+    const roll = rand();
+
+    // 1. Desert Oasis Wetland Sedge & Reeds
+    if (surf.oasisBowl > 0.22 && surf.height > 0.14 && surf.height < 7.5 && slopeSin < 0.15) {
+      if (roll < 0.85) {
+        spawnCluster('grass_oasis_reed', d, 2 + Math.floor(rand() * 3), 1.6, 0.92, 1.42, -0.04);
+      }
+      continue;
+    }
+
+    // 2. Dry Desert Steppe Bunchgrass (strictly sheltered dune troughs only, never dense carpets)
+    if (surf.biomes.desert > 0.36) {
+      const troughMask = (Math.sin(dx * 320.0 + dz * 290.0) * 0.5 + 0.5) > 0.45;
+      if (surf.height > 2.2 && slopeSin < 0.11 && troughMask && roll < 0.36) {
+        spawnCluster('grass_desert_steppe', d, 1 + Math.floor(rand() * 2), 1.3, 0.90, 1.38, -0.03);
+      }
+      continue;
+    }
+
+    // 3. Frozen Tundra Frost Tussocks (sub-arctic taiga & ridge belts up to ~77 deg; excluded from polar ice caps, frozen lakes & alpine peaks)
+    if (surf.biomes.frozen > 0.18) {
+      if (
+        Math.abs(d.y) < 0.976 &&
+        surf.frozenLakeMask < 0.10 &&
+        surf.biomes.mountainRock < 0.45 &&
+        surf.height > 2.2 &&
+        surf.height < 215.0 &&
+        slopeSin < 0.14 &&
+        roll < 0.62
+      ) {
+        spawnCluster('grass_frost_tundra', d, 2 + Math.floor(rand() * 2), 1.5, 0.92, 1.38, -0.03);
+      }
+      continue;
+    }
+
+    // 4. Mountain Alpine Shelf Tuft Grass (rocky alpine shelves below snow/timberline)
+    if (surf.biomes.mountainRock > 0.32) {
+      if (surf.height > 12.0 && surf.height < 235.0 && surf.biomes.frozen < 0.36 && slopeSin < 0.15 && roll < 0.68) {
+        spawnCluster('grass_alpine', d, 2 + Math.floor(rand() * 2), 1.4, 0.86, 1.32, -0.03);
+      }
+      continue;
+    }
+
+    // 5. Coastal Marram & Sea Oats on Sandy Headlands & Berm Dunes above high tide
+    if (surf.biomes.beachSand > 0.25 && surf.height > 1.05 && surf.height < 22.0 && slopeSin < 0.15) {
+      if (roll < 0.72) {
+        spawnCluster('grass_coastal_marram', d, 2 + Math.floor(rand() * 3), 1.65, 0.94, 1.44, -0.03);
+      }
+      continue;
+    }
+
+    // 6. Emerald Forest & Royal Lands Meadow Grass Drifts (wave modulates cluster height/fullness without leaving sterile bald voids)
+    if (surf.biomes.forest > 0.26 && surf.height > 2.0 && surf.height < 140.0) {
+      const meadowPatch = Math.sin(dx * 480.0 - dz * 410.0) * Math.cos(dz * 520.0 + dx * 390.0);
+      const lush01 = meadowPatch * 0.5 + 0.5;
+      if (roll < 0.58 + lush01 * 0.32) {
+        const count = lush01 > 0.45 ? 2 + Math.floor(rand() * 3) : 1 + Math.floor(rand() * 2);
+        const sMin = 0.86 + lush01 * 0.18;
+        const sMax = 1.24 + lush01 * 0.34;
+        spawnCluster('grass_emerald', d, count, 1.85, sMin, sMax, -0.04);
+      }
     }
   }
 

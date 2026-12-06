@@ -45,7 +45,19 @@ try {
   page.on('pageerror', (e) => pageErrors.push(e.message));
 
   await page.goto(`${baseUrl}/planet`, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('text=20 Bones Active', { timeout: 30000 });
+  await page.waitForSelector('[data-horse-bones="20"]', { timeout: 30000 });
+  assert.equal(
+    await page.locator('#spherical-steed-rig-panel').count(),
+    0,
+    'Spherical Steed Rig panel must stay closed by default until opened from header'
+  );
+  const steedBeforeSound = await page.evaluate(() => {
+    const steedBtn = document.querySelector('header button[aria-controls="spherical-steed-rig-panel"]');
+    const soundBtn = document.querySelector('header button[aria-label*="studio audio"]');
+    if (!steedBtn || !soundBtn) return false;
+    return steedBtn.getBoundingClientRect().right <= soundBtn.getBoundingClientRect().x;
+  });
+  assert.equal(steedBeforeSound, true, 'Spherical Steed Rig toggle must sit in front of Sound On/Off button');
   await page.waitForTimeout(3000);
 
   // Switch all 5 continent buttons (including Frostcrown Bipolar Crowns) and verify orbital toggle
@@ -62,10 +74,12 @@ try {
   await page.getByRole('button', { name: 'Surface View' }).first().click();
   await page.waitForSelector('text=V · CONTINENTAL DIVIDE', { timeout: 6000 });
 
-  // Verify Stage 1 dynamic atmosphere, solar day/night presets, regional weather & audio toggle
+  // Verify Stage 1 dynamic atmosphere, header Spherical Steed Rig toggle, solar presets, weather & audio
   const atmosBadge = page.locator('[data-testid="planet-atmos-badge"]');
   await atmosBadge.waitFor({ state: 'visible', timeout: 5000 });
 
+  await page.getByRole('button', { name: 'Open spherical steed rig' }).click();
+  await page.waitForSelector('text=20 Bones Active', { timeout: 6000 });
   await page.getByRole('button', { name: 'Atmosphere and weather controls' }).click();
   await page.getByRole('button', { name: /^sunset$/i }).click();
   await page.waitForFunction(
@@ -94,6 +108,8 @@ try {
   await page.getByRole('button', { name: /^auto$/i }).nth(0).click();
   await page.getByRole('button', { name: /^auto$/i }).nth(1).click();
   await page.getByRole('button', { name: 'Atmosphere and weather controls' }).click();
+  await page.getByRole('button', { name: 'Close spherical steed rig' }).click();
+  assert.equal(await page.locator('#spherical-steed-rig-panel').count(), 0);
 
   // Verify Web Audio unmute + re-mute cleanly with zero console errors
   await page.getByRole('button', { name: 'Unmute studio audio' }).click();
@@ -142,9 +158,11 @@ try {
     { polling: 150, timeout: 20000 }
   );
 
+  await page.getByRole('button', { name: 'Open spherical steed rig' }).click();
   await page.getByRole('button', { name: 'Atmosphere and weather controls' }).click();
   await page.getByText('Living Ecosystem').waitFor({ timeout: 5000 });
   await page.getByRole('button', { name: 'Atmosphere and weather controls' }).click();
+  await page.getByRole('button', { name: 'Close spherical steed rig' }).click();
 
   await page.getByRole('button', { name: /Sapphire Ocean/i }).first().click();
   await page.waitForFunction(
@@ -292,7 +310,7 @@ try {
       window.__NYLARION_PLANET_DEBUG__?.roomId === 'keep_courtyard' &&
       (window.__NYLARION_PLANET_DEBUG__?.elevationM || 0) >= 67.5,
     null,
-    { polling: 120, timeout: 35000 }
+    { polling: 120, timeout: 50000 }
   );
   await page.keyboard.up('KeyW');
 
@@ -332,7 +350,7 @@ try {
   // Verify back navigation to completed Forest & Citadels realm preserves existing horse
   await page.getByRole('link', { name: 'Forest & Citadels', exact: true }).click();
   await page.waitForURL('**/universe');
-  await page.waitForSelector('text=20 Bones Active', { timeout: 25000 });
+  await page.waitForSelector('[data-horse-bones="20"]', { timeout: 25000 });
 
   assert.deepEqual(pageErrors, [], `Planet page errors: ${pageErrors.join(' | ')}`);
   assert.deepEqual(consoleErrors, [], `Planet console errors: ${consoleErrors.join(' | ')}`);

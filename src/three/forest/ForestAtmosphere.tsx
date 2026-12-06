@@ -58,17 +58,38 @@ const SKY_FRAGMENT = `
   uniform vec3 uHorizonColor;
   uniform vec3 uSunColor;
   uniform vec3 uSunDir;
+  uniform float uTime;
+
+  float cloudNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = fract(sin(dot(i, vec2(127.1, 311.7))) * 43758.5453);
+    float b = fract(sin(dot(i + vec2(1.0, 0.0), vec2(127.1, 311.7))) * 43758.5453);
+    float c = fract(sin(dot(i + vec2(0.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);
+    float d = fract(sin(dot(i + vec2(1.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
 
   void main() {
     float h = clamp(vWorldDir.y, -0.15, 1.0);
     float horizonT = smoothstep(-0.04, 0.55, h);
     vec3 sky = mix(uHorizonColor, uZenithColor, horizonT);
 
-    // Crisp upper-canopy sun scatter without muddy brown horizon wash
-    float sunAlign = max(dot(normalize(vWorldDir), normalize(uSunDir)), 0.0);
+    // Crisp upper-canopy sun scatter & procedural layered cloud wisps coherent with /planet sky
+    vec3 dir = normalize(vWorldDir);
+    float sunAlign = max(dot(dir, normalize(uSunDir)), 0.0);
     float halo = pow(sunAlign, 36.0) * 0.28 + pow(sunAlign, 180.0) * 0.65;
-    float upperMask = smoothstep(0.08, 0.45, h);
+    float upperMask = smoothstep(0.06, 0.42, h);
     sky += uSunColor * halo * upperMask;
+
+    if (h > 0.02) {
+      vec2 cp = dir.xz / (h + 0.20) * 1.45 + vec2(uTime * 0.009, uTime * 0.005);
+      float fbm = cloudNoise(cp) * 0.65 + cloudNoise(cp * 2.2 + 1.3) * 0.35;
+      float cloud = smoothstep(0.56, 0.86, fbm) * upperMask;
+      vec3 cloudCol = mix(uHorizonColor * 0.85 + vec3(0.28), uSunColor * 0.98, clamp(0.35 + pow(sunAlign, 3.0) * 0.55, 0.0, 1.0));
+      sky = mix(sky, cloudCol, cloud * 0.58);
+    }
 
     gl_FragColor = vec4(sky, 1.0);
   }
@@ -85,6 +106,7 @@ export const ForestAtmosphere: React.FC<Props> = ({ quality, paused = false, sky
           uHorizonColor: { value: new THREE.Color('#1a2c38') },
           uSunColor: { value: new THREE.Color('#ffecc4') },
           uSunDir: { value: new THREE.Vector3(0.45, 0.56, -0.68).normalize() },
+          uTime: timeUniform,
         },
         vertexShader: SKY_VERTEX,
         fragmentShader: SKY_FRAGMENT,

@@ -1,16 +1,18 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Sparkles } from '@react-three/drei';
 import * as THREE from 'three';
 import type { GraphicsQuality } from '../../types/studio';
+import { createConfiguredGltfLoader, runStaggeredQueue } from '../gltfLoader';
 import { ROYAL_CASTLE_CENTER, ROYAL_HALL_FLOOR_Y } from './castleLayout';
 import { mergeStaticPieces, type CastlePbrMaterialSet, type StaticPieceSpec } from './CastlePbrMaterials';
 
 interface Props {
   quality: GraphicsQuality;
+  startLoading?: boolean;
   mats: CastlePbrMaterialSet;
 }
 
-export const RoyalLuxuryCastle: React.FC<Props> = ({ quality, mats }) => {
+export const RoyalLuxuryCastle: React.FC<Props> = ({ quality, startLoading = true, mats }) => {
   const rc = ROYAL_CASTLE_CENTER;
   const ry = rc.y;
   const hallFloorRelY = ROYAL_HALL_FLOOR_Y - ry;
@@ -84,17 +86,7 @@ export const RoyalLuxuryCastle: React.FC<Props> = ({ quality, mats }) => {
       ashlarPieces.push({ geometry: new THREE.BoxGeometry(1.45, 7.2, 6.4), pos: [-15.5, 3.6, fz] });
     }
 
-    // 3. 3-Tier Royal Marble Fountain (local [-5.2, 0, 0])
-    marblePieces.push(
-      { geometry: new THREE.CylinderGeometry(2.88, 3.05, 0.76, 16, 1, true), pos: [-5.2, 0.38, 0] },
-      { geometry: new THREE.CylinderGeometry(0.38, 0.62, 2.2, 12), pos: [-5.2, 1.15, 0] },
-      { geometry: new THREE.CylinderGeometry(1.45, 0.42, 0.38, 16), pos: [-5.2, 1.38, 0] },
-      { geometry: new THREE.CylinderGeometry(0.92, 0.28, 0.32, 16), pos: [-5.2, 2.28, 0] }
-    );
-    goldPieces.push(
-      { geometry: new THREE.TorusGeometry(2.85, 0.11, 8, 24), pos: [-5.2, 0.76, 0], rot: [Math.PI / 2, 0, 0] },
-      { geometry: new THREE.SphereGeometry(0.26, 10, 10), pos: [-5.2, 2.85, 0] }
-    );
+    // 3. 3-Tier Royal Marble Fountain Water Veils (hero stone fountain loaded from royal_fountain_hero.glb)
     waterVeilPieces.push(
       { geometry: new THREE.CylinderGeometry(0.88, 1.35, 1.0, 14, 1, true), pos: [-5.2, 1.85, 0] },
       { geometry: new THREE.CylinderGeometry(1.38, 1.95, 0.75, 14, 1, true), pos: [-5.2, 0.98, 0] }
@@ -136,16 +128,10 @@ export const RoyalLuxuryCastle: React.FC<Props> = ({ quality, mats }) => {
     ]);
     goldPieces.push(
       { geometry: new THREE.PlaneGeometry(12.4, 3.45), pos: [hx - 0.4, hf + 0.025, 0], rot: [-Math.PI / 2, 0, 0] },
-      { geometry: new THREE.RingGeometry(2.38, 2.65, 24), pos: [hx + 6.12, hf + 6.4, 0], rot: [0, -Math.PI / 2, 0] },
-      // Throne Gold Frame
-      { geometry: new THREE.BoxGeometry(1.05, 0.56, 1.28), pos: [hx + 5.0, hf + 0.94, 0] },
-      { geometry: new THREE.BoxGeometry(0.22, 2.25, 1.32), pos: [hx + 5.44, hf + 2.17, 0] },
-      { geometry: new THREE.CylinderGeometry(0.48, 0.48, 0.18, 12), pos: [hx + 5.42, hf + 3.47, 0] }
+      { geometry: new THREE.RingGeometry(2.38, 2.65, 24), pos: [hx + 6.12, hf + 6.4, 0], rot: [0, -Math.PI / 2, 0] }
     );
     velvetPieces.push(
-      { geometry: new THREE.PlaneGeometry(12.2, 3.2), pos: [hx - 0.4, hf + 0.03, 0], rot: [-Math.PI / 2, 0, 0] },
-      { geometry: new THREE.BoxGeometry(0.92, 0.16, 1.12), pos: [hx + 5.0, hf + 1.24, 0] },
-      { geometry: new THREE.BoxGeometry(0.08, 1.85, 0.96), pos: [hx + 5.31, hf + 2.17, 0] }
+      { geometry: new THREE.PlaneGeometry(12.2, 3.2), pos: [hx - 0.4, hf + 0.03, 0], rot: [-Math.PI / 2, 0, 0] }
     );
     for (const rx of [-4.2, 0.0, 4.2]) {
       goldPieces.push({ geometry: new THREE.BoxGeometry(0.45, 0.65, 20.6), pos: [hx + rx, hf + 10.1, 0] });
@@ -219,6 +205,55 @@ export const RoyalLuxuryCastle: React.FC<Props> = ({ quality, mats }) => {
     };
   }, [hallFloorRelY]);
 
+  const [royalGlbs, setRoyalGlbs] = useState<{
+    fountain?: THREE.Group;
+    throne?: THREE.Group;
+    hedge?: THREE.Group;
+  }>({});
+
+  useEffect(() => {
+    if (!startLoading) return;
+    let alive = true;
+    const loader = createConfiguredGltfLoader();
+    const loaded: THREE.Group[] = [];
+    const items: Array<{ key: 'fountain' | 'throne' | 'hedge'; url: string }> = [
+      { key: 'fountain', url: '/models/castles/royal_fountain_hero.glb' },
+      { key: 'throne', url: '/models/castles/sovereign_throne.glb' },
+      { key: 'hedge', url: '/models/castles/royal_topiary_hedge.glb' },
+    ];
+    void runStaggeredQueue<
+      { key: 'fountain' | 'throne' | 'hedge'; url: string },
+      { key: 'fountain' | 'throne' | 'hedge'; scene: THREE.Group }
+    >({
+      items,
+      concurrency: 1,
+      yieldMs: 18,
+      isAlive: () => alive,
+      loadItem: async (item) => {
+        const gltf = await loader.loadAsync(item.url);
+        if (!alive) return null;
+        loaded.push(gltf.scene);
+        return { key: item.key, scene: gltf.scene };
+      },
+      onResult: (res) => {
+        if (!alive) return;
+        setRoyalGlbs((prev) => ({ ...prev, [res.key]: res.scene }));
+      },
+    });
+    return () => {
+      alive = false;
+      loaded.forEach((g) => {
+        g.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          m.geometry?.dispose();
+          const ms = Array.isArray(m.material) ? m.material : [m.material];
+          ms.forEach((mt) => mt?.dispose?.());
+        });
+      });
+    };
+  }, [startLoading]);
+
   useEffect(() => {
     return () => {
       Object.values(geos).forEach((g) => g.dispose());
@@ -237,12 +272,27 @@ export const RoyalLuxuryCastle: React.FC<Props> = ({ quality, mats }) => {
       <mesh geometry={geos.stained}>
         <meshStandardMaterial color="#6cd8ff" emissive="#4298ff" emissiveIntensity={1.25} />
       </mesh>
-      <mesh geometry={geos.hedge}>
-        <meshStandardMaterial color="#274721" roughness={0.92} />
-      </mesh>
+      <mesh geometry={geos.hedge} material={mats.gardenFoliage} receiveShadow />
       <mesh geometry={geos.waterVeil}>
         <meshStandardMaterial color="#8be4ff" transparent opacity={0.34} roughness={0.08} depthWrite={false} side={THREE.DoubleSide} />
       </mesh>
+      {royalGlbs.fountain && (
+        <primitive object={royalGlbs.fountain} position={[-5.2, 0.0, 0.0]} scale={[0.78, 0.78, 0.78]} />
+      )}
+      {royalGlbs.throne && (
+        <primitive
+          object={royalGlbs.throne}
+          position={[13.6 + 5.05, hallFloorRelY + 0.52, 0.0]}
+          rotation={[0, -Math.PI * 0.5, 0]}
+          scale={[0.88, 0.88, 0.88]}
+        />
+      )}
+      {royalGlbs.hedge && (
+        <>
+          <primitive object={royalGlbs.hedge.clone(true)} position={[23.2, 0.0, -5.2]} rotation={[0, Math.PI * 0.5, 0]} scale={[2.2, 0.82, 0.85]} />
+          <primitive object={royalGlbs.hedge.clone(true)} position={[23.2, 0.0, 5.2]} rotation={[0, Math.PI * 0.5, 0]} scale={[2.2, 0.82, 0.85]} />
+        </>
+      )}
       <Sparkles count={quality === 'low' ? 14 : 36} position={[-5.2, 2.2, 0]} scale={[3.4, 2.2, 3.4]} size={3.0} speed={0.9} color="#e2f7ff" />
     </group>
   );

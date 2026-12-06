@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createConfiguredGltfLoader, runStaggeredQueue } from '../gltfLoader';
 import type { GraphicsQuality } from '../../types/studio';
 import type { AssetPlacement, ForestAssetId, ForestLayout } from './forestTerrain';
 
@@ -68,10 +68,34 @@ const SHADOW_CASTER_ASSETS = new Set<ForestAssetId>([
   'ancient_ruins_03',
 ]);
 
+const LOD1_FOREST_IDS = new Set<ForestAssetId>([
+  'pine_hero_01',
+  'pine_hero_02',
+  'fir_hero_01',
+  'jacaranda_tree',
+  'woodland_tree',
+  'island_tree',
+]);
+
+const ROCK_RUIN_ASSETS = new Set<ForestAssetId>([
+  'moss_rock_01',
+  'moss_rock_02',
+  'boulder_granite',
+  'cliff_wall',
+  'cliff_gorge',
+  'fallen_log',
+  'dead_log_pine',
+  'tree_roots',
+  'ancient_ruins_01',
+  'ancient_ruins_02',
+  'ancient_ruins_03',
+]);
+
 function applyWindMaterialPatch(
   mat: THREE.Material,
   windUniform: { value: number },
-  swayAmp: number
+  swayAmp: number,
+  isRockOrRuin = false
 ): void {
   const std = mat as THREE.MeshStandardMaterial;
   if (!std.isMeshStandardMaterial) return;
@@ -95,10 +119,102 @@ function applyWindMaterialPatch(
     std.side = THREE.DoubleSide;
   }
 
-  std.envMapIntensity = isFoliage ? 0.56 : 0.44;
+  std.envMapIntensity = isFoliage ? 0.56 : (isRockOrRuin ? 0.14 : 0.38);
+
+  if (!isFoliage && isRockOrRuin && std.userData?.forestRockHooked !== true) {
+    std.userData = { ...(std.userData || {}), forestRockHooked: true };
+    std.roughness = Math.max(std.roughness ?? 0.88, 0.86);
+    std.metalness = 0.0;
+    std.customProgramCacheKey = () => 'nylarion-forest-rock-moss-noenv-v2';
+    std.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           varying float vFUpness;
+           varying float vFLocalH;
+           varying vec3 vFRockPos;`
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+           vFLocalH = position.y;
+           vec3 wNorm = objectNormal;
+           vec4 wP = vec4(transformed, 1.0);
+           #ifdef USE_INSTANCING
+             wNorm = normalize(mat3(instanceMatrix) * objectNormal);
+             wP = instanceMatrix * wP;
+           #endif
+           vFUpness = clamp(wNorm.y, 0.0, 1.0);
+           vFRockPos = wP.xyz;`
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           varying float vFUpness;
+           varying float vFLocalH;
+           varying vec3 vFRockPos;
+           float forestHash3(vec3 p) {
+             return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453123);
+           }
+           float forestSmooth3(vec3 p) {
+             vec3 i = floor(p);
+             vec3 f = fract(p);
+             vec3 u = f * f * (3.0 - 2.0 * f);
+             return mix(
+               mix(
+                 mix(forestHash3(i + vec3(0.0, 0.0, 0.0)), forestHash3(i + vec3(1.0, 0.0, 0.0)), u.x),
+                 mix(forestHash3(i + vec3(0.0, 1.0, 0.0)), forestHash3(i + vec3(1.0, 1.0, 0.0)), u.x),
+                 u.y
+               ),
+               mix(
+                 mix(forestHash3(i + vec3(0.0, 0.0, 1.0)), forestHash3(i + vec3(1.0, 0.0, 1.0)), u.x),
+                 mix(forestHash3(i + vec3(0.0, 1.0, 1.0)), forestHash3(i + vec3(1.0, 1.0, 1.0)), u.x),
+                 u.y
+               ),
+               u.z
+             );
+           }
+           float forestFbm3(vec3 p) {
+             return forestSmooth3(p * 0.72) * 0.60 + forestSmooth3(p * 1.9) * 0.28 + forestSmooth3(p * 4.5) * 0.12;
+           }`
+        )
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+           float fHash = forestFbm3(vFRockPos);
+           float fFine = forestSmooth3(vFRockPos * 5.8);
+           diffuseColor.rgb *= mix(0.86, 1.12, fFine);
+           float topMoss = smoothstep(0.45, 0.88, vFUpness + (fHash - 0.5) * 0.16) * smoothstep(0.30, 0.72, fHash);
+           vec3 mossTint = mix(vec3(0.15, 0.23, 0.10), vec3(0.22, 0.29, 0.13), fFine);
+           diffuseColor.rgb = mix(diffuseColor.rgb, mossTint, topMoss * 0.58);`
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+           float fGrainR = forestFbm3(vFRockPos);
+           roughnessFactor = clamp(max(roughnessFactor, 0.78) + (fGrainR - 0.5) * 0.10, 0.76, 0.96);`
+        )
+        .replace(
+          '#include <lights_fragment_maps>',
+          '// Phase F perf: instanced forest cliffs/ruins skip HalfFloat PMREM cubeUV fetches'
+        )
+        .replace(
+          '#include <lights_fragment_end>',
+          `#include <lights_fragment_end>
+           float fBaseAo = mix(0.60, 1.0, smoothstep(-0.3, 1.35, vFLocalH));
+           reflectedLight.directDiffuse *= fBaseAo;
+           reflectedLight.indirectDiffuse *= fBaseAo;`
+        );
+    };
+    std.needsUpdate = true;
+    return;
+  }
+
   if (!isFoliage) return;
 
-  std.customProgramCacheKey = () => `nylarion-foliage-wind-${swayAmp.toFixed(2)}`;
+  std.customProgramCacheKey = () => `nylarion-foliage-wind-noenv-${swayAmp.toFixed(2)}`;
   std.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniform;
     shader.uniforms.uWindAmp = { value: swayAmp };
@@ -122,12 +238,17 @@ function applyWindMaterialPatch(
          transformed.x += gust * uWindAmp * hWeight;
          transformed.z += cos(uWindTime * 1.2 + phase * 0.9) * (uWindAmp * 0.65) * hWeight;`
       );
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <lights_fragment_end>',
-      `#include <lights_fragment_end>
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <lights_fragment_maps>',
+        '// Phase I1.1 perf: dense DoubleSide foliage needles/cards skip HalfFloat PMREM cubeUV fetches'
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
        // Gentle foliage subsurface transmittance prevents needle interiors from crushing black
        reflectedLight.indirectDiffuse += diffuseColor.rgb * 0.075;`
-    );
+      );
   };
   std.needsUpdate = true;
 }
@@ -247,50 +368,80 @@ export const ForestAssets: React.FC<Props> = ({
     windTime.value += Math.min(rawDelta, 0.05);
   });
 
+  const useLod1Trees = quality === 'low' || quality === 'medium';
+
   useEffect(() => {
     if (!startLoading) return;
+    setAssets({});
     let active = true;
-    const loader = new GLTFLoader();
+    const loader = createConfiguredGltfLoader();
     const loadedPrimitivesToDispose: LoadedPrimitive[] = [];
 
-    const needed = ALL_ASSET_IDS.filter((id) => layout.placements[id].length > 0);
+const HERO_FOREST_PRIORITY_ORDER: ForestAssetId[] = [
+  'grass_tuft_forest',
+  'fern_cluster_01',
+  'grass_tuft_meadow',
+  'shrub_flower',
+  'shrub_woodland',
+  'woodland_tree',
+  'pine_hero_01',
+  'fir_hero_01',
+  'moss_rock_01',
+  'pine_hero_02',
+  'jacaranda_tree',
+  'island_tree',
+  'pine_sapling',
+  'fir_sapling',
+  'fern_cluster_02',
+  'hanging_grass',
+  'moss_rock_02',
+  'boulder_granite',
+  'fallen_log',
+  'dead_log_pine',
+  'tree_roots',
+  'cliff_wall',
+  'cliff_gorge',
+  'ancient_ruins_01',
+  'ancient_ruins_02',
+  'ancient_ruins_03',
+];
 
-    // Progressive staggered loader so hero white horse & initial frame stay responsive
-    const loadOne = async (id: ForestAssetId) => {
-      try {
-        const gltf = await loader.loadAsync(`/models/forest/${id}.glb`);
-        if (!active) return;
+    const neededSet = new Set(ALL_ASSET_IDS.filter((id) => layout.placements[id].length > 0));
+    const needed = HERO_FOREST_PRIORITY_ORDER.filter((id) => neededSet.has(id));
+
+    // Progressive priority-staggered loader so hero horse, camera drags & viewport rotation never stall
+    void runStaggeredQueue<ForestAssetId, { id: ForestAssetId; prims: LoadedPrimitive[] }>({
+      items: needed,
+      concurrency: useLod1Trees ? 1 : 2,
+      yieldMs: 20,
+      isAlive: () => active,
+      loadItem: async (id) => {
+        const suffix = useLod1Trees && LOD1_FOREST_IDS.has(id) ? `${id}_lod1` : id;
+        const gltf = await loader.loadAsync(`/models/forest/${suffix}.glb`);
+        if (!active) return null;
         const prims: LoadedPrimitive[] = [];
         const isSmallUnderstory =
           id.startsWith('fern') || id.startsWith('grass') || id.startsWith('shrub');
         const swayAmp = isSmallUnderstory ? 0.038 : 0.042;
+        const isRockOrRuin = ROCK_RUIN_ASSETS.has(id);
 
         gltf.scene.traverse((obj) => {
           const mesh = obj as THREE.Mesh;
           if (!mesh.isMesh || !mesh.geometry) return;
           const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
           const mat = mats[0] ?? new THREE.MeshStandardMaterial({ color: '#2b3b24' });
-          applyWindMaterialPatch(mat, windTime, swayAmp);
+          applyWindMaterialPatch(mat, windTime, swayAmp, isRockOrRuin);
           prims.push({ geometry: mesh.geometry, material: mat });
           loadedPrimitivesToDispose.push({ geometry: mesh.geometry, material: mat });
         });
 
-        if (prims.length > 0) {
-          setAssets((prev) => ({ ...prev, [id]: prims }));
-        }
-      } catch (err) {
-        console.warn(`Unable to load forest GLB ${id}:`, err);
-      }
-    };
-
-    (async () => {
-      const batchSize = 3;
-      for (let i = 0; i < needed.length; i += batchSize) {
-        if (!active) break;
-        await Promise.all(needed.slice(i, i + batchSize).map(loadOne));
-        await new Promise((r) => setTimeout(r, 35));
-      }
-    })();
+        return prims.length > 0 ? { id, prims } : null;
+      },
+      onResult: (res) => {
+        if (!active) return;
+        setAssets((prev) => ({ ...prev, [res.id]: res.prims }));
+      },
+    });
 
     return () => {
       active = false;
@@ -299,7 +450,7 @@ export const ForestAssets: React.FC<Props> = ({
         p.material.dispose();
       }
     };
-  }, [windTime, startLoading]);
+  }, [windTime, startLoading, useLod1Trees]);
 
   const castEnabled = quality !== 'low';
   const receiveEnabled = quality !== 'low';

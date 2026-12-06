@@ -2,6 +2,7 @@ import React, { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import type { GraphicsQuality } from '../../types/studio';
 import { sampleBiomeWeights, sampleGroundTerrainY } from './forestTerrain';
+import { disposeTerrainNrArrayTexture, loadTerrainNrArrayTexture } from '../planet/loadTerrainNrArray';
 
 interface Props {
   quality: GraphicsQuality;
@@ -19,19 +20,23 @@ function loadRepeatingTexture(url: string, repeat: number, isColor: boolean): TH
 
 export const ForestTerrainMesh: React.FC<Props> = ({ quality }) => {
   const textures = useMemo(() => {
+    const aniso = quality === 'low' ? 1 : quality === 'high' ? 4 : quality === 'ultra' ? 4 : 2;
     return {
       leavesDiff: loadRepeatingTexture('/assets/forest/textures/forest_leaves_04_diff.jpg', 28, true),
-      leavesNor: loadRepeatingTexture('/assets/forest/textures/forest_leaves_04_nor.jpg', 28, false),
-      leavesRough: loadRepeatingTexture('/assets/forest/textures/forest_leaves_04_rough.jpg', 28, false),
       groundDiff: loadRepeatingTexture('/assets/forest/textures/forest_ground_04_diff.jpg', 22, true),
       trailDiff: loadRepeatingTexture('/assets/forest/textures/rocky_trail_diff.jpg', 24, true),
       rocksDiff: loadRepeatingTexture('/assets/forest/textures/rocks_ground_01_diff.jpg', 18, true),
+      nrArray: loadTerrainNrArrayTexture('/assets/forest/textures/forest_nr_array.webp', 512, 4, aniso),
     };
-  }, []);
+  }, [quality]);
 
   useEffect(() => {
     return () => {
-      Object.values(textures).forEach((t) => t.dispose());
+      textures.leavesDiff.dispose();
+      textures.groundDiff.dispose();
+      textures.trailDiff.dispose();
+      textures.rocksDiff.dispose();
+      disposeTerrainNrArrayTexture(textures.nrArray);
     };
   }, [textures]);
 
@@ -66,19 +71,17 @@ export const ForestTerrainMesh: React.FC<Props> = ({ quality }) => {
   const material = useMemo(() => {
     const mat = new THREE.MeshStandardMaterial({
       map: textures.leavesDiff,
-      normalMap: textures.leavesNor,
-      roughnessMap: textures.leavesRough,
-      normalScale: new THREE.Vector2(1.35, 1.35),
-      roughness: 0.92,
+      roughness: 0.90,
       metalness: 0.02,
       envMapIntensity: 0.0,
     });
 
-    mat.customProgramCacheKey = () => 'nylarion-forest-splat-v2';
+    mat.customProgramCacheKey = () => 'nylarion-forest-splat-v3-nr-noenv';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTrailDiff = { value: textures.trailDiff };
       shader.uniforms.uGroundDiff = { value: textures.groundDiff };
       shader.uniforms.uRocksDiff = { value: textures.rocksDiff };
+      shader.uniforms.uForestNRArray = { value: textures.nrArray };
 
       shader.vertexShader = shader.vertexShader
         .replace(
@@ -87,26 +90,34 @@ export const ForestTerrainMesh: React.FC<Props> = ({ quality }) => {
            attribute vec4 aBiome;
            varying vec4 vBiome;
            varying vec2 vWorldXZ;
-           varying float vWorldY;`
+           varying vec3 vWorldNormF;
+           varying float vWorldY;
+           varying float vCamDistF;`
         )
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
            vBiome = aBiome;
            vWorldXZ = position.xz;
-           vWorldY = position.y;`
+           vWorldNormF = normalize(mat3(modelMatrix) * normal);
+           vWorldY = position.y;
+           vCamDistF = length(cameraPosition - (modelMatrix * vec4(transformed, 1.0)).xyz);`
         );
 
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <common>',
           `#include <common>
+           precision highp sampler2DArray;
            uniform sampler2D uTrailDiff;
            uniform sampler2D uGroundDiff;
            uniform sampler2D uRocksDiff;
+           uniform sampler2DArray uForestNRArray;
            varying vec4 vBiome;
            varying vec2 vWorldXZ;
-           varying float vWorldY;`
+           varying vec3 vWorldNormF;
+           varying float vWorldY;
+           varying float vCamDistF;`
         )
         .replace(
           '#include <map_fragment>',
@@ -123,8 +134,8 @@ export const ForestTerrainMesh: React.FC<Props> = ({ quality }) => {
            diffuseColor.rgb = mix(dampFloor, mossCarpet, mossPatch * 0.72);
 
            // Vibrant sunlit alpine meadow clover & grass carpet in Area 4 (Flower Valley)
+           float wMeadow = clamp(vBiome.y * 0.90, 0.0, 0.94);
            if (vBiome.y > 0.01) {
-             float wMeadow = clamp(vBiome.y * 0.90, 0.0, 0.94);
              vec3 meadowTint = mix(groundCol * vec3(0.30, 0.62, 0.24), diffuseColor.rgb * vec3(0.66, 0.90, 0.44), 0.28);
              diffuseColor.rgb = mix(diffuseColor.rgb, meadowTint, wMeadow);
            }
@@ -139,16 +150,51 @@ export const ForestTerrainMesh: React.FC<Props> = ({ quality }) => {
            }
 
            // Rocky stone transitions on steep ridges & canyon banks
+           float cBlend = 0.0;
            if (vWorldY > 2.2 && wTrail < 0.98) {
              vec3 rockCol = texture2D(uRocksDiff, uvDetail * 0.65).rgb;
              float cliffMask = smoothstep(2.2, 5.2, vWorldY) * (1.0 - wTrail);
-             diffuseColor.rgb = mix(diffuseColor.rgb, rockCol * vec3(0.58, 0.60, 0.56), clamp(cliffMask, 0.0, 0.66));
+             cBlend = clamp(cliffMask, 0.0, 0.66);
+             diffuseColor.rgb = mix(diffuseColor.rgb, rockCol * vec3(0.58, 0.60, 0.56), cBlend);
+           }
+
+           // Single dominant NR lookup only in foreground (<56 m) so distant hills burn 0 extra bandwidth
+           vec3 activeNR = vec3(0.5, 0.5, 0.90);
+           bool useCloseNR = vCamDistF < 56.0;
+           if (useCloseNR) {
+             if (cBlend > 0.35) {
+               activeNR = texture(uForestNRArray, vec3(uvDetail * 0.65, 3.0)).rgb;
+             } else if (wTrail > 0.42 || wWet > 0.45) {
+               activeNR = texture(uForestNRArray, vec3(uvDetail * 0.95, 2.0)).rgb;
+             } else if (mossPatch > 0.46 || wMeadow > 0.25) {
+               activeNR = texture(uForestNRArray, vec3(uvDetail, 1.0)).rgb;
+             } else {
+               activeNR = texture(uForestNRArray, vec3(vWorldXZ * 0.15, 0.0)).rgb;
+             }
            }`
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+           if (useCloseNR) {
+             vec3 nGeoF = normalize(vWorldNormF);
+             vec2 nxyF = activeNR.xy * 2.0 - 1.0;
+             float fFade = 1.0 - smoothstep(28.0, 56.0, vCamDistF);
+             vec3 pertF = normalize(nGeoF + vec3(nxyF.x, 0.0, -nxyF.y) * (0.68 * fFade));
+             normal = normalize((viewMatrix * vec4(pertF, 0.0)).xyz);
+           }`
+        )
+        .replace(
+          '#include <lights_fragment_maps>',
+          '// Phase I1.1 perf: honor envMapIntensity = 0.0 on terrain to skip HalfFloat PMREM lookups'
         )
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
-           roughnessFactor = mix(roughnessFactor, 0.28, clamp(vBiome.z, 0.0, 1.0) * 0.72);`
+           if (useCloseNR) {
+             roughnessFactor = mix(roughnessFactor, clamp(activeNR.z, 0.32, 0.96), 0.72 * (1.0 - smoothstep(28.0, 56.0, vCamDistF)));
+           }
+           roughnessFactor = mix(roughnessFactor, 0.24, wWet * 0.72);`
         );
     };
 

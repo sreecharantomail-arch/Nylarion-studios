@@ -69,10 +69,10 @@ export const RealmEnvironment: React.FC<Props> = ({
 
       {/* Sunspire Royal Luxury Palace & Forgotten Mist Citadel */}
       <CitadelVisibilitySector center={[ROYAL_CASTLE_CENTER.x, ROYAL_CASTLE_CENTER.z]} maxDist={68}>
-        <RoyalLuxuryCastle quality={quality} mats={castleMats} />
+        <RoyalLuxuryCastle quality={quality} startLoading={heroReady} mats={castleMats} />
       </CitadelVisibilitySector>
       <CitadelVisibilitySector center={[ANCIENT_CASTLE_CENTER.x, ANCIENT_CASTLE_CENTER.z + 6]} maxDist={78}>
-        <AncientForgottenCastle quality={quality} paused={paused} mats={castleMats} />
+        <AncientForgottenCastle quality={quality} startLoading={heroReady} paused={paused} mats={castleMats} />
       </CitadelVisibilitySector>
 
       {/* Staggered Instanced Castle & Open-World GLBs */}

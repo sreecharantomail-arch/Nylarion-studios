@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createConfiguredGltfLoader } from './gltfLoader';
 import type { HorseGait } from './chapters/chapterConfigs';
 
 export const PREVIEW_HORSE_URL = '/models/nylarion-horse-preview.glb';
@@ -32,7 +33,7 @@ export const HORSE_CLIP_DURATIONS_SEC: Record<HorseGait, number> = {
 
 /** Fetch best verified horse GLB and prepare its PBR coat/armor/cornea materials and 20-bone AnimationMixer. */
 export async function loadBestHorseAsset(): Promise<PreparedHorseAsset> {
-  const loader = new GLTFLoader();
+  const loader = createConfiguredGltfLoader();
   let chosenUrl = PREVIEW_HORSE_URL;
   let source: 'artist' | 'preview' = 'preview';
   try {
@@ -64,32 +65,51 @@ export async function loadBestHorseAsset(): Promise<PreparedHorseAsset> {
         const matName = (oldMat.name || '').toLowerCase();
         const isEye = matName.includes('eye') || (mesh.name || '').toLowerCase().includes('eye');
         if (isEye) {
-          mesh.material = new THREE.MeshStandardMaterial({
+          mesh.material = new THREE.MeshPhysicalMaterial({
             vertexColors: true,
-            roughness: 0.04,
-            metalness: 0.12,
-            envMapIntensity: 1.9,
+            roughness: 0.03,
+            metalness: 0.08,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.04,
+            envMapIntensity: 2.1,
           });
         } else if (oldMat.map) {
-          mesh.material = new THREE.MeshStandardMaterial({
+          const coatMat = new THREE.MeshPhysicalMaterial({
             map: oldMat.map,
             normalMap: oldMat.normalMap,
-            normalScale: new THREE.Vector2(1.18, 1.18),
+            normalScale: new THREE.Vector2(1.26, 1.26),
             roughnessMap: oldMat.roughnessMap,
             metalnessMap: oldMat.metalnessMap,
             aoMap: oldMat.aoMap,
-            aoMapIntensity: 0.72,
+            aoMapIntensity: 0.78,
             roughness: 1.0,
             metalness: 1.0,
-            envMapIntensity: 1.25,
+            sheen: 0.46,
+            sheenRoughness: 0.6,
+            sheenColor: new THREE.Color('#fff5e2'),
+            clearcoat: 0.08,
+            clearcoatRoughness: 0.48,
+            envMapIntensity: 1.32,
             side: THREE.DoubleSide,
           });
+          coatMat.onBeforeCompile = (shader) => {
+            shader.fragmentShader = shader.fragmentShader.replace(
+              '#include <roughnessmap_fragment>',
+              `#include <roughnessmap_fragment>
+               float hairGrain = sin(vMapUv.x * 420.0 + sin(vMapUv.y * 190.0) * 1.4) * 0.025;
+               roughnessFactor = clamp(roughnessFactor + hairGrain, 0.14, 0.96);`
+            );
+          };
+          coatMat.customProgramCacheKey = () => 'nylarion-horse-coat-grain-v1';
+          mesh.material = coatMat;
         } else {
-          mesh.material = new THREE.MeshStandardMaterial({
+          mesh.material = new THREE.MeshPhysicalMaterial({
             vertexColors: true,
-            roughness: 0.36,
-            metalness: 0.24,
-            envMapIntensity: 1.25,
+            roughness: 0.34,
+            metalness: 0.28,
+            clearcoat: 0.14,
+            clearcoatRoughness: 0.35,
+            envMapIntensity: 1.35,
             side: THREE.DoubleSide,
           });
         }

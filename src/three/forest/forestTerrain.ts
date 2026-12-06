@@ -317,6 +317,11 @@ export function generateForestLayout(quality: GraphicsQuality): ForestLayout {
   const qScale = quality === 'low' ? 0.45 : quality === 'medium' ? 0.72 : quality === 'ultra' ? 1.2 : 1.05;
 
   const isProtectedOpenWorldZone = (x: number, z: number): boolean => {
+    const castle = sampleCastleTerrainMasks(x, z);
+    if (castle.royalRoad > 0.08 || castle.northRoad > 0.08 || castle.royalPlateau > 0.05 || castle.ancientPlateau > 0.05 || castle.ancientGorge > 0.05) {
+      return true;
+    }
+    if (isOnAncientBridge(x, z)) return true;
     // East Royal Causeway corridor (Flower Valley -> Royal Gatehouse)
     if (x > 1.5 && x < 27.0 && Math.abs(z - ROYAL_CAUSEWAY_Z) < 7.0) return true;
     // Royal Luxury Castle Terrace & Courtyard footprint
@@ -606,16 +611,25 @@ export function generateForestLayout(quality: GraphicsQuality): ForestLayout {
     pushGroundAsset('shrub_woodland', x, z, 0.75 + rng() * 0.52, rng() * Math.PI * 2, 0.12);
   }
 
+  const isGroundCoverExcluded = (x: number, z: number): boolean => {
+    const wc = sampleWaterCarve(x, z);
+    if (wc.inWater || wc.wetness > 0.25) return true;
+    if (nearChapterCamera(x, z) || isProtectedOpenWorldZone(x, z)) return true;
+    const bw = sampleBiomeWeights(x, z);
+    if (bw.trail > 0.06) return true;
+    return false;
+  };
+
   // Flowering wildflower meadows & blossom clumps (heavily bursting across Area 4 Flower Valley + sunlit pockets)
   const flowerBushCount = Math.round(165 * qScale);
   for (let i = 0; i < flowerBushCount; i++) {
     const inValleyBias = i % 4 !== 0;
     const z = inValleyBias ? -37.5 - rng() * 27.5 : 33 - rng() * 114;
     const tx = getTrailCenterX(z);
-    const minOff = z < -37 && z > -65 ? 2.0 : 2.55;
+    const minOff = z < -37 && z > -65 ? 2.4 : 2.85;
     const side = rng() > 0.5 ? 1 : -1;
     const x = tx + side * (minOff + Math.pow(rng(), 0.86) * 14.5);
-    if (sampleWaterCarve(x, z).inWater || nearChapterCamera(x, z) || isProtectedOpenWorldZone(x, z)) continue;
+    if (isGroundCoverExcluded(x, z)) continue;
     pushGroundAsset('shrub_flower', x, z, 0.92 + rng() * 0.45, rng() * Math.PI * 2, 0.08);
   }
 
@@ -625,22 +639,22 @@ export function generateForestLayout(quality: GraphicsQuality): ForestLayout {
     const z = 35 - rng() * 118;
     const tx = getTrailCenterX(z);
     const side = rng() > 0.5 ? 1 : -1;
-    const x = tx + side * (1.95 + Math.pow(rng(), 0.85) * 13.0);
-    if (sampleWaterCarve(x, z).inWater || nearChapterCamera(x, z) || isProtectedOpenWorldZone(x, z)) continue;
+    const x = tx + side * (2.3 + Math.pow(rng(), 0.85) * 13.0);
+    if (isGroundCoverExcluded(x, z)) continue;
     const id: ForestAssetId = i % 2 === 0 ? 'fern_cluster_01' : 'fern_cluster_02';
     pushGroundAsset(id, x, z, 0.94 + rng() * 0.52, rng() * Math.PI * 2, 0.08);
   }
 
-  // Dense trailside grass mats concentrated along visible 1.8m-12.5m woodland banks & Area 4 meadow
+  // Dense trailside grass mats concentrated along visible 2.2m-14m woodland banks & Area 4 meadow
   const grassCount = Math.round(380 * qScale);
   for (let i = 0; i < grassCount; i++) {
     const z = 37 - rng() * 124;
     const tx = getTrailCenterX(z);
     const inFlowerZone = z < -37 && z > -66;
     const side = rng() > 0.5 ? 1 : -1;
-    const minOff = inFlowerZone ? 1.80 : 1.90;
+    const minOff = inFlowerZone ? 2.25 : 2.35;
     const x = tx + side * (minOff + Math.pow(rng(), 0.92) * 12.5);
-    if (sampleWaterCarve(x, z).inWater || nearChapterCamera(x, z) || isProtectedOpenWorldZone(x, z)) continue;
+    if (isGroundCoverExcluded(x, z)) continue;
     const id: ForestAssetId = inFlowerZone || rng() < 0.44 ? 'grass_tuft_meadow' : 'grass_tuft_forest';
     pushGroundAsset(id, x, z, 0.92 + rng() * 0.52, rng() * Math.PI * 2, 0.08);
   }

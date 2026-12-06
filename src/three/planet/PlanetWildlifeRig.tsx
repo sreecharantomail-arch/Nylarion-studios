@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createConfiguredGltfLoader, runStaggeredQueue, yieldToNextFrame } from '../gltfLoader';
 import { clone as cloneSkinnedScene } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { GraphicsQuality } from '../../types/studio';
 import {
@@ -130,12 +130,24 @@ function getVariantMaterials(
       const cloned = orig.clone();
       const std = cloned as THREE.MeshStandardMaterial;
       if (std.isMeshStandardMaterial) {
-        std.envMapIntensity = 0.14;
-        std.roughness = Math.max(std.roughness ?? 0.78, 0.58);
         const nm = (std.name || '').toLowerCase();
-        const isEyeOrHorn = nm.includes('eye') || nm.includes('nose') || nm.includes('beak') || nm.includes('claw') || nm.includes('hooves') || nm.includes('horn');
+        const isEye = nm.includes('eye') || nm.includes('cornea') || nm.includes('nose');
+        const isEyeOrHorn = isEye || nm.includes('beak') || nm.includes('claw') || nm.includes('hoov') || nm.includes('horn');
+        if (isEye) {
+          std.envMapIntensity = 1.55;
+          std.roughness = 0.06;
+          std.metalness = 0.04;
+        } else if (isEyeOrHorn) {
+          std.envMapIntensity = 0.72;
+          std.roughness = 0.34;
+          std.metalness = 0.05;
+        } else {
+          std.envMapIntensity = 0.22;
+          std.roughness = Math.max(std.roughness ?? 0.78, 0.58);
+          std.metalness = Math.min(std.metalness ?? 0, 0.08);
+        }
         if (tintColor && !isEyeOrHorn) {
-          if (nm.includes('main') || nm.includes('fur') || nm.includes('material') || std.color.getHex() === 0xffffff || nm.length === 0) {
+          if (nm.includes('main') || nm.includes('fur') || nm.includes('plumage') || nm.includes('material') || std.color.getHex() === 0xffffff || nm.length === 0) {
             std.color.lerp(tintColor, 0.78);
           }
         }
@@ -224,61 +236,63 @@ export const PlanetWildlifeRig: React.FC<Props> = ({
   useEffect(() => {
     if (!startLoading) return;
     let cancelled = false;
-    const loader = new GLTFLoader();
+    const loader = createConfiguredGltfLoader();
 
     const pri = REGION_PRIORITY_ASSETS[activeRegion] || [];
     const rest = ALL_ASSET_IDS.filter((id) => !pri.includes(id));
 
-    const loadBatch = async (ids: WildlifeAssetId[]) => {
-      await Promise.all(
-        ids.map(async (id) => {
-          if (templatesRef.current[id] || loadingRef.current.has(id)) return;
-          loadingRef.current.add(id);
-          try {
-            const gltf = await loader.loadAsync(WILDLIFE_ASSET_URLS[id]);
-            if (cancelled) return;
-            const root = gltf.scene;
-            if (gltf.animations.length > 0) {
-              const m = new THREE.AnimationMixer(root);
-              const idleClip = gltf.animations.find((a) => /idle|stand|flying|swim/i.test(a.name)) || gltf.animations[0];
-              m.clipAction(idleClip).play();
-              m.update(0.1);
-            }
-            const box = computeSkinnedBox(root);
-            const size = box.getSize(new THREE.Vector3());
-            const ctr = box.getCenter(new THREE.Vector3());
-            templatesRef.current[id] = {
-              assetId: id,
-              scene: root,
-              clips: gltf.animations,
-              size,
-              minY: Number.isFinite(box.min.y) ? box.min.y : 0,
-              centerX: Number.isFinite(ctr.x) ? ctr.x : 0,
-              centerZ: Number.isFinite(ctr.z) ? ctr.z : 0,
-            };
-          } catch (err) {
-            console.warn(`[Nylarion Wildlife] Failed loading ${id}:`, err);
-          } finally {
-            loadingRef.current.delete(id);
-          }
-        })
-      );
+    const loadOneWildlife = async (id: WildlifeAssetId) => {
+      if (templatesRef.current[id] || loadingRef.current.has(id)) return null;
+      loadingRef.current.add(id);
+      try {
+        const gltf = await loader.loadAsync(WILDLIFE_ASSET_URLS[id]);
+        if (cancelled) return null;
+        const root = gltf.scene;
+        if (gltf.animations.length > 0) {
+          const m = new THREE.AnimationMixer(root);
+          const idleClip = gltf.animations.find((a) => /idle|stand|flying|swim/i.test(a.name)) || gltf.animations[0];
+          m.clipAction(idleClip).play();
+          m.update(0.1);
+        }
+        const box = computeSkinnedBox(root);
+        const size = box.getSize(new THREE.Vector3());
+        const ctr = box.getCenter(new THREE.Vector3());
+        templatesRef.current[id] = {
+          assetId: id,
+          scene: root,
+          clips: gltf.animations,
+          size,
+          minY: Number.isFinite(box.min.y) ? box.min.y : 0,
+          centerX: Number.isFinite(ctr.x) ? ctr.x : 0,
+          centerZ: Number.isFinite(ctr.z) ? ctr.z : 0,
+        };
+        return id;
+      } catch (err) {
+        console.warn(`[Nylarion Wildlife] Failed loading ${id}:`, err);
+        return null;
+      } finally {
+        loadingRef.current.delete(id);
+      }
     };
 
     (async () => {
       const pendingPri = pri.filter((k) => !templatesRef.current[k]);
-      for (let i = 0; i < pendingPri.length; i += 2) {
-        if (cancelled) break;
-        await loadBatch(pendingPri.slice(i, i + 2));
-        await new Promise((r) => setTimeout(r, 40));
-      }
+      await runStaggeredQueue<WildlifeAssetId, WildlifeAssetId>({
+        items: pendingPri,
+        concurrency: 1,
+        yieldMs: 22,
+        isAlive: () => !cancelled,
+        loadItem: loadOneWildlife,
+        onResult: () => {},
+      });
+      if (cancelled) return;
       const pendingRest = rest.filter((k) => !templatesRef.current[k]);
-      await new Promise((r) => setTimeout(r, 1400));
+      await new Promise((r) => setTimeout(r, 1600));
       for (let i = 0; i < pendingRest.length; i++) {
         if (cancelled) break;
-        await new Promise((r) => setTimeout(r, 260));
+        await yieldToNextFrame(220);
         if (cancelled) break;
-        await loadBatch([pendingRest[i]]);
+        await loadOneWildlife(pendingRest[i]);
       }
     })();
 

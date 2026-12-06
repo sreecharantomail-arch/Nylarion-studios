@@ -73,6 +73,11 @@ const STREAM_FRAGMENT_SHADER = `
     vec3 sunGlint = vec3(1.0, 0.91, 0.68);
 
     vec3 baseCol = mix(deepWater, shallowWater, wave * 0.75);
+    // Sunlit shallow stream & plunge-pool riverbed caustic shimmer
+    float cA = sin(vWorldPos.x * 4.2 + uTime * 2.6 + cos(vWorldPos.z * 3.8 - uTime * 1.9));
+    float cB = cos(vWorldPos.z * 5.1 - uTime * 2.2 + sin(vWorldPos.x * 3.6 + uTime * 1.5));
+    float bedCaustic = smoothstep(0.42, 0.95, abs(cA * cB) + 0.2);
+    baseCol += vec3(0.16, 0.36, 0.34) * bedCaustic;
     vec3 col = mix(baseCol, skyReflect, clamp(fresnel * 0.78 + 0.24, 0.0, 0.90));
 
     // Specular sun highlight along ripples

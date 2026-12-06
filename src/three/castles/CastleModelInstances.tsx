@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createConfiguredGltfLoader, runStaggeredQueue } from '../gltfLoader';
 import type { GraphicsQuality } from '../../types/studio';
 import {
   OPEN_WORLD_ASSET_PATHS,
@@ -77,6 +77,11 @@ function tuneOpenWorldMaterial(mat: THREE.Material): void {
     std.alphaTest = Math.max(std.alphaTest || 0, 0.28);
     std.transparent = false;
     std.side = THREE.DoubleSide;
+  } else if (nm.includes('flame') || (nm.includes('glass') && (nm.includes('lantern') || nm.includes('candle')))) {
+    std.color = new THREE.Color('#ffd98a');
+    std.emissive = new THREE.Color('#ff9836');
+    std.emissiveIntensity = 1.65;
+    std.roughness = 0.2;
   } else if (nm.includes('glass')) {
     std.transparent = true;
     std.opacity = 0.72;
@@ -167,63 +172,48 @@ export const CastleModelInstances: React.FC<Props> = ({ layout, quality, startLo
   useEffect(() => {
     if (!startLoading) return;
     let cancelled = false;
-    const loader = new GLTFLoader();
+    const loader = createConfiguredGltfLoader();
 
-    const loadBatch = async (keys: OpenWorldAssetKey[]) => {
-      const results = await Promise.all(
-        keys.map(async (key) => {
-          if (layout.placements[key].length === 0) return null;
-          try {
-            const gltf = await loader.loadAsync(OPEN_WORLD_ASSET_PATHS[key]);
-            if (cancelled) return null;
-            const prims: LoadedPrim[] = [];
-            gltf.scene.updateMatrixWorld(true);
-            gltf.scene.traverse((obj) => {
-              const mesh = obj as THREE.Mesh;
-              if (!mesh.isMesh || !mesh.geometry) return;
-              const geo = mesh.geometry.clone();
-              if (!mesh.matrixWorld.equals(new THREE.Matrix4())) {
-                geo.applyMatrix4(mesh.matrixWorld);
-              }
-              const matList = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-              const m = matList[0];
-              if (m) {
-                tuneOpenWorldMaterial(m);
-                prims.push({ geometry: geo, material: m });
-              }
-            });
-            return prims.length > 0 ? { key, prims } : null;
-          } catch (err) {
-            console.warn(`[Nylarion OpenWorld] Failed loading ${key}:`, err);
-            return null;
+    const prioritizedKeys = PRIORITY_BATCHES.flat().filter((k) => layout.placements[k].length > 0);
+    const idMat = new THREE.Matrix4();
+
+    void runStaggeredQueue<OpenWorldAssetKey, { key: OpenWorldAssetKey; prims: LoadedPrim[] }>({
+      items: prioritizedKeys,
+      concurrency: quality === 'low' ? 1 : 2,
+      yieldMs: 18,
+      isAlive: () => !cancelled,
+      loadItem: async (key) => {
+        const gltf = await loader.loadAsync(OPEN_WORLD_ASSET_PATHS[key]);
+        if (cancelled) return null;
+        const prims: LoadedPrim[] = [];
+        gltf.scene.updateMatrixWorld(true);
+        gltf.scene.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (!mesh.isMesh || !mesh.geometry) return;
+          const geo = mesh.geometry.clone();
+          if (!mesh.matrixWorld.equals(idMat)) {
+            geo.applyMatrix4(mesh.matrixWorld);
           }
-        })
-      );
-      if (cancelled) return;
-      const updates: LoadedOpenWorldMap = {};
-      for (const r of results) {
-        if (r) updates[r.key] = r.prims;
-      }
-      if (Object.keys(updates).length > 0) {
-        loadedRef.current = { ...loadedRef.current, ...updates };
+          const matList = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          const m = matList[0];
+          if (m) {
+            tuneOpenWorldMaterial(m);
+            prims.push({ geometry: geo, material: m });
+          }
+        });
+        return prims.length > 0 ? { key, prims } : null;
+      },
+      onResult: (res) => {
+        if (cancelled) return;
+        loadedRef.current = { ...loadedRef.current, [res.key]: res.prims };
         setAssets({ ...loadedRef.current });
-      }
-    };
-
-    (async () => {
-      for (let bi = 0; bi < PRIORITY_BATCHES.length; bi++) {
-        if (cancelled) break;
-        await loadBatch(PRIORITY_BATCHES[bi]);
-        if (bi < PRIORITY_BATCHES.length - 1) {
-          await new Promise((r) => setTimeout(r, 90));
-        }
-      }
-    })();
+      },
+    });
 
     return () => {
       cancelled = true;
     };
-  }, [layout, startLoading]);
+  }, [layout, startLoading, quality]);
 
   useEffect(() => {
     return () => {

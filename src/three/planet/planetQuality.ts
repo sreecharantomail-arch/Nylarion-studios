@@ -39,6 +39,11 @@ export interface PlanetQualityProfile {
   /** Ambient weather particles */
   particleCount: number;
   particleSize: number;
+  /** Procedural Sky PMREM environment reflection settings */
+  pmremEqWidth: number;
+  pmremEqHeight: number;
+  pmremMinIntervalSec: number;
+  environmentIntensity: number;
 }
 
 /**
@@ -78,6 +83,10 @@ export const PLANET_QUALITY_PROFILES: Record<GraphicsQuality, PlanetQualityProfi
     propCacheKeep: 38,
     particleCount: 44,
     particleSize: 2.2,
+    pmremEqWidth: 128,
+    pmremEqHeight: 64,
+    pmremMinIntervalSec: 4.5,
+    environmentIntensity: 0.65,
   },
   medium: {
     dpr: [1, 1],
@@ -111,6 +120,10 @@ export const PLANET_QUALITY_PROFILES: Record<GraphicsQuality, PlanetQualityProfi
     propCacheKeep: 56,
     particleCount: 84,
     particleSize: 2.5,
+    pmremEqWidth: 128,
+    pmremEqHeight: 64,
+    pmremMinIntervalSec: 3.5,
+    environmentIntensity: 0.82,
   },
   high: {
     dpr: [1, 1.25],
@@ -144,39 +157,47 @@ export const PLANET_QUALITY_PROFILES: Record<GraphicsQuality, PlanetQualityProfi
     propCacheKeep: 82,
     particleCount: 140,
     particleSize: 3.0,
+    pmremEqWidth: 128,
+    pmremEqHeight: 64,
+    pmremMinIntervalSec: 2.5,
+    environmentIntensity: 0.96,
   },
   ultra: {
     dpr: [1, 1.5],
     antialias: true,
     shadows: 'soft',
-    shadowMapSize: 1536,
+    shadowMapSize: 1280,
     anisotropy: 6,
     fastTriplanar: false,
     terrainSeg: 18,
     terrainMaxLevel: 9,
-    terrainMaxLeaves: 96,
+    terrainMaxLeaves: 92,
     terrainOrbitMaxLeaves: 96,
-    terrainSplitMultiplier: 3.1,
+    terrainSplitMultiplier: 3.0,
     terrainBuildsPerFrame: 12,
     terrainCacheMax: 145,
     terrainCacheKeep: 110,
     oceanSeg: 16,
     oceanMaxLevel: 8,
-    oceanMaxLeaves: 72,
+    oceanMaxLeaves: 70,
     oceanOrbitMaxLeaves: 88,
     oceanBuildsPerFrame: 10,
     oceanSimpleShading: false,
     oceanCacheMax: 124,
     oceanCacheKeep: 92,
-    streamRadius: 325,
-    detailRadius: 175,
-    propDensityFactor: 1.22,
+    streamRadius: 295,
+    detailRadius: 155,
+    propDensityFactor: 1.12,
     streamCastShadow: true,
     macroCastShadow: true,
     propCacheMax: 130,
     propCacheKeep: 96,
     particleCount: 200,
     particleSize: 3.3,
+    pmremEqWidth: 256,
+    pmremEqHeight: 128,
+    pmremMinIntervalSec: 1.8,
+    environmentIntensity: 1.05,
   },
 };
 

@@ -1,13 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createConfiguredGltfLoader, runStaggeredQueue } from '../gltfLoader';
+import { createSharedWaterBasinMaterial, SHARED_BASIN_WATER_TIME } from './waterBasinMaterial';
 import {
   mergeStaticPieces,
   type CastlePbrMaterialSet,
   type StaticPieceSpec,
 } from '../castles/CastlePbrMaterials';
-import { OPEN_WORLD_ASSET_PATHS } from '../castles/castleLayout';
+import { OPEN_WORLD_ASSET_PATHS, type OpenWorldAssetKey } from '../castles/castleLayout';
 import type { GraphicsQuality } from '../../types/studio';
 import { LANDMARKS_GEO } from './planetMath';
 import {
@@ -103,8 +104,97 @@ function addSphere(
 
 interface CitadelGlbPrim {
   geometry: THREE.BufferGeometry;
-  material: THREE.Material;
+  material: THREE.Material | THREE.Material[];
 }
+
+async function loadCitadelGlbPrims(
+  loader: ReturnType<typeof createConfiguredGltfLoader>,
+  path: string,
+  frontSideShadows = false
+): Promise<CitadelGlbPrim[]> {
+  const gltf = await loader.loadAsync(path);
+  const prims: CitadelGlbPrim[] = [];
+  gltf.scene.updateMatrixWorld(true);
+  const idMat = new THREE.Matrix4();
+  gltf.scene.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh || !m.geometry) return;
+    const g = m.geometry.clone();
+    if (!m.matrixWorld.equals(idMat)) g.applyMatrix4(m.matrixWorld);
+    const mat = m.material;
+    if (mat && (!Array.isArray(mat) || mat.length > 0)) {
+      const mats = Array.isArray(mat) ? mat : [mat];
+      for (const item of mats) {
+        const std = item as THREE.MeshStandardMaterial;
+        if (std.isMeshStandardMaterial) {
+          const nm = (std.name || '').toLowerCase();
+          if (nm.includes('flame') || (nm.includes('glass') && (nm.includes('lantern') || nm.includes('candle')))) {
+            std.color = new THREE.Color('#ffda8c');
+            std.emissive = new THREE.Color('#ff9a38');
+            std.emissiveIntensity = 1.65;
+            std.roughness = 0.22;
+          }
+        }
+        if (frontSideShadows && item.shadowSide == null) {
+          // Preserve DoubleSide visual look while halving shadow-pass rasterization cost
+          item.shadowSide = THREE.FrontSide;
+        }
+      }
+      prims.push({ geometry: g, material: mat });
+    }
+  });
+  return prims;
+}
+
+const CitadelInstancedKeyGroup = React.memo(function CitadelInstancedKeyGroup({
+  prims,
+  list,
+  castShadow,
+}: {
+  prims: CitadelGlbPrim[];
+  list: Array<{ pos: [number, number, number]; rotY: number; scale: number }>;
+  castShadow: boolean;
+}) {
+  const meshes = useMemo(() => {
+    const out: THREE.InstancedMesh[] = [];
+    const m4 = new THREE.Matrix4();
+    const quat = new THREE.Quaternion();
+    const euler = new THREE.Euler();
+    const posV = new THREE.Vector3();
+    const sclV = new THREE.Vector3();
+    for (const p of prims) {
+      const im = new THREE.InstancedMesh(p.geometry, p.material, list.length);
+      im.castShadow = castShadow;
+      im.receiveShadow = true;
+      list.forEach((tr, idx) => {
+        posV.set(tr.pos[0], tr.pos[1], tr.pos[2]);
+        euler.set(0, tr.rotY, 0);
+        quat.setFromEuler(euler);
+        sclV.set(tr.scale, tr.scale, tr.scale);
+        m4.compose(posV, quat, sclV);
+        im.setMatrixAt(idx, m4);
+      });
+      im.instanceMatrix.needsUpdate = true;
+      im.computeBoundingSphere();
+      out.push(im);
+    }
+    return out;
+  }, [prims, list, castShadow]);
+
+  useEffect(() => {
+    return () => {
+      meshes.forEach((im) => im.dispose());
+    };
+  }, [meshes]);
+
+  return (
+    <>
+      {meshes.map((im, idx) => (
+        <primitive key={idx} object={im} />
+      ))}
+    </>
+  );
+});
 
 /** Staggered reusable verified CC0 GLB furnishings loaded via pure GLTFLoader (CSP-safe) & GPU-instanced! */
 function RoyalCitadelGlbProps({
@@ -117,11 +207,16 @@ function RoyalCitadelGlbProps({
   basis: ReturnType<typeof createCompoundBasis>;
 }) {
   const [loadedMap, setLoadedMap] = useState<Record<string, CitadelGlbPrim[]>>({});
+  const loadedCottageKeysRef = useRef<Set<string>>(new Set());
+  const cottageAssetKey: OpenWorldAssetKey =
+    quality === 'low' || quality === 'medium'
+      ? 'royal_artisan_cottage_lod1'
+      : 'royal_artisan_cottage';
 
   useEffect(() => {
     if (!startLoading) return;
     let alive = true;
-    const loader = new GLTFLoader();
+    const loader = createConfiguredGltfLoader();
     const keys = [
       'royal_horse_statue',
       'royal_gothic_statue',
@@ -134,43 +229,97 @@ function RoyalCitadelGlbProps({
       'meadow_flower_gold',
     ] as const;
 
-    Promise.all(
-      keys.map(async (key) => {
-        try {
-          const gltf = await loader.loadAsync(OPEN_WORLD_ASSET_PATHS[key]);
-          if (!alive) return null;
-          const prims: CitadelGlbPrim[] = [];
-          gltf.scene.updateMatrixWorld(true);
-          const idMat = new THREE.Matrix4();
-          gltf.scene.traverse((obj) => {
-            const m = obj as THREE.Mesh;
-            if (!m.isMesh || !m.geometry) return;
-            const g = m.geometry.clone();
-            if (!m.matrixWorld.equals(idMat)) g.applyMatrix4(m.matrixWorld);
-            const mat = Array.isArray(m.material) ? m.material[0] : m.material;
-            if (mat) prims.push({ geometry: g, material: mat });
-          });
-          return prims.length > 0 ? { key, prims } : null;
-        } catch {
-          return null;
-        }
-      })
-    ).then((res) => {
-      if (!alive) return;
-      const next: Record<string, CitadelGlbPrim[]> = {};
-      for (const r of res) {
-        if (r) next[r.key] = r.prims;
-      }
-      setLoadedMap(next);
+    const sculptedUrls: Array<[string, string]> = [
+      ['royal_market_stall', '/models/castles/royal_market_stall.glb'],
+      ['royal_market_stall_blue', '/models/castles/royal_market_stall_blue.glb'],
+      ['royal_village_well', '/models/castles/royal_village_well.glb'],
+      ['royal_smithy_forge', '/models/castles/royal_smithy_forge.glb'],
+      ['royal_watchtower', '/models/castles/royal_watchtower.glb'],
+      ['royal_granary', '/models/castles/royal_granary.glb'],
+      ['village_supply_cart', '/models/castles/village_supply_cart.glb'],
+      ['timber_fence_seg', '/models/castles/timber_fence_seg.glb'],
+      ['royal_topiary_hedge', '/models/castles/royal_topiary_hedge.glb'],
+      ['royal_fountain_hero', '/models/castles/royal_fountain_hero.glb'],
+      ['royal_gate_lantern', '/models/castles/royal_gate_lantern.glb'],
+      ['royal_wall_sconce', '/models/castles/royal_wall_sconce.glb'],
+      ['bridge_marble_arch', '/models/castles/bridge_marble_arch.glb'],
+      ['sovereign_throne', '/models/castles/sovereign_throne.glb'],
+      ['royal_canopy_bed', '/models/castles/royal_canopy_bed.glb'],
+    ];
+
+    const urlByKey = new Map<string, string>([
+      ...keys.map((key): [string, string] => [key, OPEN_WORLD_ASSET_PATHS[key]]),
+      ...sculptedUrls,
+    ]);
+    const priorityOrder = [
+      'royal_fountain_hero',
+      'royal_smithy_forge',
+      'royal_gate_lantern',
+      'courtyard_lantern',
+      'royal_horse_statue',
+      'royal_gothic_statue',
+      'royal_market_stall',
+      'royal_market_stall_blue',
+      'royal_village_well',
+      'royal_topiary_hedge',
+      'bridge_marble_arch',
+      'royal_wall_sconce',
+      'village_supply_cart',
+      'timber_fence_seg',
+      'meadow_flower_gold',
+      'royal_watchtower',
+      'royal_granary',
+      'royal_chandelier',
+      'lantern_chandelier',
+      'council_table',
+      'brass_candelabra',
+      'brass_goblets',
+      'sovereign_throne',
+      'royal_canopy_bed',
+    ];
+
+    void runStaggeredQueue<string, { key: string; prims: CitadelGlbPrim[] }>({
+      items: priorityOrder,
+      concurrency: quality === 'low' ? 1 : 2,
+      yieldMs: 16,
+      isAlive: () => alive,
+      loadItem: async (key) => {
+        const url = urlByKey.get(key);
+        if (!url) return null;
+        const prims = await loadCitadelGlbPrims(loader, url);
+        return prims.length > 0 ? { key, prims } : null;
+      },
+      onResult: (res) => {
+        if (!alive) return;
+        setLoadedMap((prev) => ({ ...prev, [res.key]: res.prims }));
+      },
     });
 
     return () => {
       alive = false;
     };
-  }, [startLoading]);
+  }, [startLoading, quality]);
 
-  const instancedEntries = useMemo(() => {
-    const groups: Record<
+  useEffect(() => {
+    if (!startLoading || loadedCottageKeysRef.current.has(cottageAssetKey)) return;
+    let alive = true;
+    const loader = createConfiguredGltfLoader();
+    loadCitadelGlbPrims(loader, OPEN_WORLD_ASSET_PATHS[cottageAssetKey], true)
+      .then((prims) => {
+        if (!alive || prims.length === 0) return;
+        loadedCottageKeysRef.current.add(cottageAssetKey);
+        setLoadedMap((prev) => ({ ...prev, [cottageAssetKey]: prims }));
+      })
+      .catch(() => {
+        // Keep existing citadel props intact if a cottage LOD fails to fetch
+      });
+    return () => {
+      alive = false;
+    };
+  }, [startLoading, cottageAssetKey]);
+
+  const groups = useMemo(() => {
+    const entries: Record<
       string,
       Array<{ pos: [number, number, number]; rotY: number; scale: number }>
     > = {
@@ -203,16 +352,29 @@ function RoyalCitadelGlbProps({
         { pos: [14.6, 1.48, 13.7], rotY: 0.4, scale: 0.95 },
         ...(quality !== 'low' ? [{ pos: [19.0, 1.48, 14.3] as [number, number, number], rotY: -0.5, scale: 0.95 }] : []),
       ],
-      courtyard_lantern: (
-        [
-          [-34, -4.6], [-34, 4.6], [-52, -4.6], [-52, 4.6],
-          [-15, -4.4], [-15, 4.4], [2, -6.2], [2, 6.2],
-          [48, -6.0], [48, 18.0], [64, -14.0], [74, 4.0],
-        ] as Array<[number, number]>
-      ).map(([lx, lz]) => {
-        const gy = lx > -21 && lx < 40 && Math.abs(lz) < 21 ? 0 : sampleCompoundLocalGroundY(lx, lz, basis);
-        return { pos: [lx, gy, lz] as [number, number, number], rotY: 0, scale: 1.05 };
-      }),
+      courtyard_lantern: [
+        ...(
+          [
+            [-34, -4.6], [-34, 4.6], [-52, -4.6], [-52, 4.6],
+            [-15, -4.4], [-15, 4.4], [2, -6.2], [2, 6.2],
+            [48, -6.0], [48, 18.0], [64, -14.0], [74, 4.0],
+          ] as Array<[number, number]>
+        ).map(([lx, lz]) => {
+          const gy = lx > -21 && lx < 40 && Math.abs(lz) < 21 ? 0 : sampleCompoundLocalGroundY(lx, lz, basis);
+          return { pos: [lx, gy, lz] as [number, number, number], rotY: 0, scale: 1.05 };
+        }),
+        { pos: [0, 3.72, -35.5], rotY: 0, scale: 1.25 },
+        { pos: [0, 3.72, -26.5], rotY: 0, scale: 1.25 },
+      ],
+      royal_gate_lantern: ([-4.35, 4.35] as const).map((lz) => ({
+        pos: [-26.2, sampleCompoundLocalGroundY(-26.2, lz, basis), lz] as [number, number, number],
+        rotY: 0,
+        scale: 1.15,
+      })),
+      royal_wall_sconce: [12.8, 18.6, 24.4].flatMap((px) => [
+        { pos: [px, 3.1, -4.76] as [number, number, number], rotY: 0, scale: 1.15 },
+        { pos: [px, 3.1, 4.76] as [number, number, number], rotY: Math.PI, scale: 1.15 },
+      ]),
       meadow_flower_gold:
         quality === 'low'
           ? []
@@ -227,51 +389,93 @@ function RoyalCitadelGlbProps({
               rotY: rot,
               scale: 1.3,
             })),
+      [cottageAssetKey]: (
+        [
+          [-44, 24, 0.25, 1.04], // Blacksmith Workshop
+          [-56, 31, -0.35, 1.0], // Village Bakery
+          [-33, 33, 0.15, 0.96], // Weaver's House
+          [-50, 14, -0.2, 0.92], // Gate Ward Cottage
+        ] as Array<[number, number, number, number]>
+      ).map(([cx, cz, rotY, scale]) => ({
+        pos: [cx, sampleCompoundLocalGroundY(cx, cz, basis), cz] as [number, number, number],
+        rotY,
+        scale,
+      })),
+      royal_market_stall: [
+        { pos: [-35.5, sampleCompoundLocalGroundY(-35.5, 12.5, basis), 12.5], rotY: 0, scale: 1.0 },
+      ],
+      royal_market_stall_blue: [
+        { pos: [-40.5, sampleCompoundLocalGroundY(-40.5, 12.5, basis), 12.5], rotY: 0, scale: 1.0 },
+      ],
+      royal_village_well: [
+        { pos: [-42.5, sampleCompoundLocalGroundY(-42.5, 17.5, basis), 17.5], rotY: 0.25, scale: 1.0 },
+      ],
+      royal_smithy_forge: [
+        { pos: [-38.0, sampleCompoundLocalGroundY(-38.0, 20.5, basis), 20.5], rotY: -Math.PI * 0.65, scale: 1.0 },
+      ],
+      royal_watchtower: [
+        { pos: [-88.0, sampleCompoundLocalGroundY(-88.0, -11.0, basis) - 0.45, -11.0], rotY: 0.2, scale: 1.0 },
+      ],
+      royal_granary: [
+        { pos: [-65.5, sampleCompoundLocalGroundY(-65.5, -28.0, basis), -28.0], rotY: Math.PI, scale: 1.0 },
+      ],
+      village_supply_cart: [
+        { pos: [-46.2, sampleCompoundLocalGroundY(-46.2, 9.8, basis), 9.8], rotY: 0.42, scale: 1.0 },
+        { pos: [-59.0, sampleCompoundLocalGroundY(-59.0, -21.5, basis), -21.5], rotY: -0.55, scale: 1.0 },
+      ],
+      timber_fence_seg: [
+        { pos: [-72.0, sampleCompoundLocalGroundY(-72.0, -29.0, basis), -29.0], rotY: Math.PI * 0.5, scale: 1.0 },
+        { pos: [-72.0, sampleCompoundLocalGroundY(-72.0, -25.4, basis), -25.4], rotY: Math.PI * 0.5, scale: 1.0 },
+        { pos: [-63.0, sampleCompoundLocalGroundY(-63.0, -33.2, basis), -33.2], rotY: 0, scale: 1.0 },
+        { pos: [-59.4, sampleCompoundLocalGroundY(-59.4, -33.2, basis), -33.2], rotY: 0, scale: 1.0 },
+      ],
+      royal_topiary_hedge: (
+        [
+          [46.5, -14.0, 0], [49.5, -14.0, 0],
+          [56.5, -14.0, 0], [59.5, -14.0, 0],
+          [46.5, -8.0, 0], [49.5, -8.0, 0],
+          [74.0, -14.8, Math.PI * 0.5], [74.0, -12.0, Math.PI * 0.5], [74.0, -9.2, Math.PI * 0.5],
+          [74.0, -0.8, Math.PI * 0.5], [74.0, 2.0, Math.PI * 0.5], [74.0, 4.8, Math.PI * 0.5],
+          [47.0, 12.2, Math.PI * 0.5], [47.0, 15.0, Math.PI * 0.5], [47.0, 17.8, Math.PI * 0.5], [47.0, 20.6, Math.PI * 0.5],
+        ] as Array<[number, number, number]>
+      ).map(([hx, hz, ry]) => ({
+        pos: [hx, sampleCompoundLocalGroundY(hx, hz, basis), hz] as [number, number, number],
+        rotY: ry,
+        scale: 1.0,
+      })),
+      royal_fountain_hero: [
+        { pos: [-13.0, 0.0, 0.0], rotY: 0, scale: 1.0 },
+      ],
+      bridge_marble_arch: [
+        { pos: [64.0, sampleCompoundLocalGroundY(62.0, 16.0, basis), 16.0], rotY: 0, scale: 1.0 },
+      ],
+      sovereign_throne: [
+        { pos: [28.9, 1.22, 0.0], rotY: -Math.PI * 0.5, scale: 0.95 },
+      ],
+      royal_canopy_bed: [
+        { pos: [14.8, 4.88, 15.5], rotY: 0, scale: 0.96 },
+      ],
     };
-
-    const result: Array<{ mesh: THREE.InstancedMesh }> = [];
-    const m4 = new THREE.Matrix4();
-    const quat = new THREE.Quaternion();
-    const euler = new THREE.Euler();
-    const posV = new THREE.Vector3();
-    const sclV = new THREE.Vector3();
-
-    for (const [key, list] of Object.entries(groups)) {
-      const prims = loadedMap[key];
-      if (!prims || list.length === 0) continue;
-      for (const p of prims) {
-        const im = new THREE.InstancedMesh(p.geometry, p.material, list.length);
-        im.castShadow = (quality === 'high' || quality === 'ultra') && key !== 'meadow_flower_gold';
-        im.receiveShadow = true;
-        list.forEach((tr, idx) => {
-          posV.set(tr.pos[0], tr.pos[1], tr.pos[2]);
-          euler.set(0, tr.rotY, 0);
-          quat.setFromEuler(euler);
-          sclV.set(tr.scale, tr.scale, tr.scale);
-          m4.compose(posV, quat, sclV);
-          im.setMatrixAt(idx, m4);
-        });
-        im.instanceMatrix.needsUpdate = true;
-        im.computeBoundingSphere();
-        result.push({ mesh: im });
-      }
-    }
-    return result;
-  }, [loadedMap, quality, basis]);
-
-  useEffect(() => {
-    return () => {
-      instancedEntries.forEach((e) => e.mesh.dispose());
-    };
-  }, [instancedEntries]);
+    return entries;
+  }, [quality, basis, cottageAssetKey]);
 
   if (!startLoading) return null;
 
+  const canCastShadow = quality === 'high' || quality === 'ultra';
   return (
     <group>
-      {instancedEntries.map((entry, idx) => (
-        <primitive key={idx} object={entry.mesh} />
-      ))}
+      {Object.entries(groups).map(([key, list]) => {
+        const prims = loadedMap[key];
+        if (!prims || list.length === 0) return null;
+        return (
+          <CitadelInstancedKeyGroup
+            key={key}
+            prims={prims}
+            list={list}
+            castShadow={canCastShadow && key !== 'meadow_flower_gold'}
+          />
+        );
+      })}
     </group>
   );
 }
@@ -300,63 +504,31 @@ export const RoyalCitadelComplex: React.FC<RoyalCitadelComplexProps> = ({
     []
   );
 
-  // Additional lightweight shared PBR materials for Royal woodwork, plaster, water & warm emissives
+  // Additional lightweight shared PBR materials inherited from textured CastlePbrMaterialSet
   const extraMats = useMemo(() => {
-    const timber = new THREE.MeshStandardMaterial({
-      color: '#5a3b22',
-      roughness: 0.78,
-      metalness: 0.04,
-      envMapIntensity: 0.55,
-    });
-    const darkOak = new THREE.MeshStandardMaterial({
-      color: '#6e4526',
-      roughness: 0.66,
-      metalness: 0.08,
-      envMapIntensity: 0.72,
-    });
-    const plaster = new THREE.MeshStandardMaterial({
-      color: '#ebe1cf',
-      roughness: 0.85,
-      metalness: 0.02,
-      envMapIntensity: 0.5,
-    });
-    const crimsonVelvet = new THREE.MeshStandardMaterial({
-      color: '#7a1929',
-      roughness: 0.76,
-      metalness: 0.08,
-      envMapIntensity: 0.65,
-    });
-    const iron = new THREE.MeshStandardMaterial({
-      color: '#252930',
-      roughness: 0.36,
-      metalness: 0.86,
-      envMapIntensity: 0.95,
-    });
-    const bookWarm = new THREE.MeshStandardMaterial({
-      color: '#8f4c2a',
-      roughness: 0.72,
-      metalness: 0.06,
-      envMapIntensity: 0.5,
-    });
-    const hayStraw = new THREE.MeshStandardMaterial({
-      color: '#cfb05a',
-      roughness: 0.92,
-      metalness: 0.0,
-    });
-    const water = new THREE.MeshStandardMaterial({
+    const timber = pbr.oakWood.clone();
+    timber.color.set('#5a3b22');
+    const darkOak = pbr.oakWood.clone();
+    darkOak.color.set('#744928');
+    darkOak.roughness = 0.68;
+    const plaster = pbr.stuccoPlaster.clone();
+    plaster.color.set('#ebe1cf');
+    const crimsonVelvet = pbr.crimsonCloth.clone();
+    crimsonVelvet.color.set('#7a1929');
+    const iron = pbr.wroughtIron.clone();
+    iron.color.set('#282c34');
+    const bookWarm = pbr.oakWood.clone();
+    bookWarm.color.set('#8f4c2a');
+    const hayStraw = pbr.gardenFoliage.clone();
+    hayStraw.color.set('#cfb05a');
+    hayStraw.roughness = 0.92;
+    const water = createSharedWaterBasinMaterial({
       color: '#2d93b8',
-      roughness: 0.12,
-      metalness: 0.32,
-      transparent: true,
       opacity: 0.84,
-      envMapIntensity: 1.5,
+      causticTint: '#8de8ff',
     });
-    const foliage = new THREE.MeshStandardMaterial({
-      color: '#2d6b38',
-      roughness: 0.86,
-      metalness: 0.02,
-      envMapIntensity: 0.45,
-    });
+    const foliage = pbr.gardenFoliage.clone();
+    foliage.color.set('#2d6b38');
     const stainedGlass = new THREE.MeshStandardMaterial({
       color: '#56a6ff',
       emissive: '#3884e8',
@@ -386,7 +558,7 @@ export const RoyalCitadelComplex: React.FC<RoyalCitadelComplexProps> = ({
       stainedGlass,
       warmEmissive,
     };
-  }, []);
+  }, [pbr]);
 
   useEffect(() => {
     return () => {
@@ -453,11 +625,7 @@ export const RoyalCitadelComplex: React.FC<RoyalCitadelComplexProps> = ({
     addBox(ashlar, 1.6, 11.4, 18.4, -22.0, 5.2, 12.8);
     addBox(ashlar, 2.0, 5.4, 7.6, -22.0, 8.7, 0); // Gatehouse lintel above 6m tall gate portal!
     addBox(gold, 2.15, 0.45, 7.4, -22.0, 6.2, 0);
-    // Warm Gatehouse Brazier Lanterns flanking Royal Gate Portal
-    addBox(gold, 0.55, 1.4, 0.55, -23.3, 1.8, -4.1);
-    addSphere(warm, 0.34, 10, 8, -23.3, 2.7, -4.1);
-    addBox(gold, 0.55, 1.4, 0.55, -23.3, 1.8, 4.1);
-    addSphere(warm, 0.34, 10, 8, -23.3, 2.7, 4.1);
+    // Gatehouse flanking pedestal lanterns are sculpted via instanced royal_gate_lantern.glb
     // Carved Marble Statue Plinth Pedestals (zero floating statues!)
     addBox(marbleW, 2.2, 1.08, 2.2, -9.5, 0.54, -7.8);
     addBox(gold, 2.32, 0.14, 2.32, -9.5, 1.06, -7.8);
@@ -513,15 +681,9 @@ export const RoyalCitadelComplex: React.FC<RoyalCitadelComplexProps> = ({
     addBox(marbleW, 2.0, 0.9, 2.0, -5.8, 0.45, 0);
     addBox(gold, 1.15, 2.4, 1.15, -5.8, 2.0, 0);
     addCone(gold, 0.82, 1.1, 4, -5.8, 3.7, 0);
-    // 3-Tier Courtyard Fountain (`lx=-13.0, lz=0`)
-    addCyl(marbleW, 3.6, 3.9, 0.72, 18, -13.0, 0.36, 0);
+    // 3-Tier Courtyard Fountain Water Pools & Veil (`lx=-13.0, lz=0`; stone fountain sculpted via royal_fountain_hero.glb)
     addCyl(water, 3.3, 3.3, 0.14, 18, -13.0, 0.68, 0);
-    addCyl(marbleW, 0.65, 0.95, 2.4, 12, -13.0, 1.5, 0);
-    addCyl(marbleW, 1.75, 1.2, 0.36, 16, -13.0, 2.6, 0);
     addCyl(water, 1.5, 1.5, 0.08, 16, -13.0, 2.78, 0);
-    addCyl(marbleW, 0.35, 0.5, 1.4, 12, -13.0, 3.3, 0);
-    addSphere(gold, 0.42, 10, 8, -13.0, 4.15, 0, 1.2);
-    // Falling water veil cylinders
     addCyl(water, 1.55, 1.7, 1.9, 16, -13.0, 1.75, 0);
 
     // North & South Gatehouse Guard Rooms (`X=[-21..-13.2], Z=[±10.8..±21.2]`)
@@ -617,21 +779,12 @@ export const RoyalCitadelComplex: React.FC<RoyalCitadelComplexProps> = ({
       addCyl(marbleW, 0.42, 0.48, 10.2, 10, px, 5.6, 5.2);
       addCyl(gold, 0.52, 0.48, 0.35, 10, px, 1.0, 5.2);
       addCyl(gold, 0.54, 0.42, 0.36, 10, px, 10.4, 5.2);
-      // Warm glowing crystal sconces (zero PointLights!)
-      addBox(gold, 0.25, 0.45, 0.25, px, 3.2, -4.65);
-      addSphere(warm, 0.16, 8, 6, px, 3.55, -4.65);
-      addBox(gold, 0.25, 0.45, 0.25, px, 3.2, 4.65);
-      addSphere(warm, 0.16, 8, 6, px, 3.55, 4.65);
+      // Warm forged wall sconces are sculpted via instanced royal_wall_sconce.glb
     }
     addCyl(gold, 1.5, 1.5, 0.24, 16, 39.0, 7.8, 0, 0, 0, Math.PI * 0.5); // Atrium Solar Emblem
-    // Sovereign Dais & Gilded Royal Throne (`X=25..30, Z=-2.8..2.8`)
+    // Sovereign Dais (`X=25..30`; carved Royal Throne sculpted via sovereign_throne.glb)
     addBox(marbleW, 4.6, 0.28, 5.6, 27.5, 0.69, 0);
     addBox(marbleW, 3.4, 0.26, 4.4, 28.1, 0.96, 0);
-    addBox(gold, 1.5, 0.65, 1.6, 28.8, 1.38, 0);
-    addBox(gold, 0.28, 2.75, 1.65, 29.45, 2.75, 0); // Throne high carved back
-    addBox(sapphire, 1.15, 0.18, 1.25, 28.75, 1.74, 0);
-    addBox(crimson, 0.22, 2.15, 1.15, 29.28, 2.72, 0);
-    addSphere(gold, 0.4, 10, 8, 29.45, 4.25, 0, 1.3);
     // Banners hanging inside Throne Hall
     for (const bx of [15.5, 21.5]) {
       addBox(crimson, 0.08, 3.8, 1.5, bx, 6.2, -7.2);
@@ -739,15 +892,8 @@ export const RoyalCitadelComplex: React.FC<RoyalCitadelComplexProps> = ({
     addSphere(gold, 0.85, 14, 10, 14.5, 6.45, -14.2);
     addCyl(marbleW, 0.45, 0.65, 1.15, 10, 14.5, 5.4, -14.2);
 
-    // Interior 9: SOVEREIGN BEDCHAMBER & STUDY (`Floor 1: X=9..38.5, Z=7.8..20.5, y=4.85`)
+    // Interior 9: SOVEREIGN BEDCHAMBER & STUDY (`Floor 1: X=9..38.5, Z=7.8..20.5, y=4.85`; Canopy Bed sculpted via GLB)
     addBox(crimson, 14.5, 0.06, 6.2, 22.0, 4.88, 14.2);
-    // Grand Four-Poster Royal Canopy Bed (`X=14.8, Z=15.5`)
-    addBox(oak, 3.4, 0.65, 4.0, 14.8, 5.2, 15.5);
-    addBox(sapphire, 3.1, 0.35, 3.6, 14.8, 5.65, 15.5);
-    for (const [px, pz] of [[-1.5, -1.8], [1.5, -1.8], [-1.5, 1.8], [1.5, 1.8]]) {
-      addCyl(oak, 0.12, 0.14, 3.4, 8, 14.8 + px, 6.55, 15.5 + pz);
-    }
-    addBox(crimson, 3.5, 0.25, 4.1, 14.8, 8.2, 15.5);
     // Private Royal Study Desk & Wardrobe (`X=28..35`)
     addBox(oak, 2.8, 0.88, 1.35, 32.5, 5.3, 15.8);
     addBox(oak, 2.2, 3.2, 0.9, 36.8, 6.45, 12.2);
@@ -786,10 +932,9 @@ export const RoyalCitadelComplex: React.FC<RoyalCitadelComplexProps> = ({
     }
     addBox(marbleW, 3.2, 0.88, 1.4, -2.0, 0.44, -29.0); // Fresh Water Trough
     addBox(water, 2.8, 0.14, 1.0, -2.0, 0.84, -29.0);
-    // Warm Stable Truss Beams & Hanging Stall Lanterns
+    // Warm Stable Truss Beams (hanging lanterns rendered via instanced courtyard_lantern.glb)
     for (const tz of [-35.5, -26.5]) {
       addBox(timber, 23.6, 0.32, 0.36, 0, 4.6, tz);
-      addSphere(warm, 0.2, 8, 6, 0, 4.25, tz);
     }
     addBox(timber, 4.2, 0.15, 0.18, 6.5, 1.15, -28.0); // Grooming Hitching Rail
     addCyl(timber, 0.12, 0.14, 1.25, 8, 4.5, 0.62, -28.0);
@@ -798,19 +943,10 @@ export const RoyalCitadelComplex: React.FC<RoyalCitadelComplexProps> = ({
     // =========================================================================
     // 5. FORMAL ROYAL GARDENS, REFLECTION POND, GAZEBO & GARDEN BRIDGE (`X=43..84, Z=-24..34`)
     // =========================================================================
-    // Geometric Stone Walks around Gardens
+    // Geometric Stone Walks around Gardens (Hedges & Pond Footbridge sculpted via GLBs)
     const gyPond = gY(62, 16);
     addBox(marbleF, 36.0, 0.32, 3.2, 62.0, gY(62, -2) + 0.05, -2.0);
     addBox(marbleF, 3.2, 0.32, 46.0, 52.0, gY(52, 2) + 0.05, 2.0);
-    // Clipped Royal Topiary Hedges & Garden Parterres
-    const hedgeCoords: Array<[number, number, number, number]> = [
-      [48, -14, 6.2, 1.4], [58, -14, 6.2, 1.4], [48, -8, 6.2, 1.4],
-      [74, -12, 1.4, 9.0], [74, 2, 1.4, 9.0], [47, 16, 1.4, 11.0],
-    ];
-    for (const [hx, hz, hw, hd] of hedgeCoords) {
-      const hy = gY(hx, hz);
-      addBox(foliage, hw, 1.35, hd, hx, hy + 0.68, hz);
-    }
     // Marble Garden Gazebo Pavilion (`X=66, Z=-12`)
     const gzY = gY(66, -12);
     addCyl(marbleF, 4.4, 4.7, 0.45, 8, 66, gzY + 0.18, -12);
@@ -820,67 +956,18 @@ export const RoyalCitadelComplex: React.FC<RoyalCitadelComplexProps> = ({
     }
     addCone(slate, 4.8, 2.8, 8, 66, gzY + 5.2, -12);
     addSphere(gold, 0.36, 10, 8, 66, gzY + 6.7, -12);
-    // Reflection Pond & Arched Marble Garden Footbridge (`X=54..74, Z=9..23`)
+    // Reflection Pond (`X=54..74, Z=9..23`; bridge sculpted via bridge_marble_arch.glb)
     addCyl(marbleW, 9.4, 9.6, 0.55, 20, 64, gyPond + 0.15, 16);
     addCyl(water, 8.9, 8.9, 0.22, 20, 64, gyPond + 0.36, 16);
-    addBox(marbleF, 11.4, 0.5, 2.8, 64, gyPond + 0.95, 16); // Footbridge crossing pond
-    addBox(marbleF, 2.4, 0.55, 2.8, 57.5, gyPond + 0.55, 16, 0, 0, 0.28); // West Bridge Ramp
-    addBox(marbleF, 2.4, 0.55, 2.8, 70.5, gyPond + 0.55, 16, 0, 0, -0.28); // East Bridge Ramp
-    addBox(marbleW, 11.4, 0.85, 0.25, 64, gyPond + 1.5, 14.7);
-    addBox(marbleW, 11.4, 0.85, 0.25, 64, gyPond + 1.5, 17.3);
 
     // =========================================================================
-    // 6. SURROUNDING ROYAL ARTISAN VILLAGE, MARKET STALLS, FARMSTEAD GRANARY & WATCHTOWER
+    // 6. SURROUNDING ROYAL ARTISAN VILLAGE, MARKET STALLS, FARMSTEAD & WATCHTOWER
     // =========================================================================
-    const buildCottage = (cx: number, cz: number, w: number, h: number, d: number, rotY: number) => {
-      const cy = gY(cx, cz);
-      addBox(ashlar, w + 0.5, 1.4, d + 0.5, cx, cy + 0.1, cz, rotY); // Deep Stone Plinth (no float!)
-      addBox(plaster, w, h, d, cx, cy + 0.8 + h * 0.5, cz, rotY);
-      // Half-timber Tudor framing beams & chimney + multi-side warm mullion windows
-      addBox(timber, w + 0.18, 0.35, d + 0.18, cx, cy + 0.85 + h, cz, rotY);
-      addBox(timber, w + 0.14, 0.24, d + 0.14, cx, cy + 0.8 + h * 0.5, cz, rotY);
-      addBox(ashlar, 0.95, 3.8, 0.95, cx - w * 0.28, cy + 0.8 + h + 1.2, cz);
-      addCone(slate, Math.max(w, d) * 0.78, 3.2, 4, cx, cy + 0.8 + h + 1.6, cz, Math.PI * 0.25 + rotY);
-      addBox(oak, 1.2, 2.2, 0.35, cx, cy + 1.9, cz + (Math.cos(rotY) * d) * 0.5, rotY);
-      addBox(warm, 0.9, 0.95, d + 0.16, cx + w * 0.22, cy + 2.35, cz, rotY);
-      addBox(warm, w + 0.16, 0.95, 0.9, cx, cy + 2.35, cz, rotY);
-    };
-    buildCottage(-44, 24, 6.4, 3.4, 5.4, 0.25);  // Blacksmith Workshop
-    buildCottage(-56, 31, 6.0, 3.2, 5.2, -0.35); // Village Bakery
-    buildCottage(-33, 33, 5.8, 3.1, 4.8, 0.15);  // Weaver's House
-    buildCottage(-50, 14, 5.4, 3.0, 4.8, -0.2);  // Gate Ward Cottage
-    // Blacksmith Open Forge Hearth & Anvil outside Blacksmith (`lx=-38.5, lz=21.5`)
-    const fyForge = gY(-38.5, 21.5);
-    addBox(ashlar, 2.2, 1.35, 1.8, -38.5, fyForge + 0.5, 21.5);
-    addBox(warm, 1.2, 0.45, 0.9, -38.5, fyForge + 1.22, 21.5);
-    addBox(iron, 1.1, 0.65, 0.55, -36.4, fyForge + 0.35, 21.5);
-    // Market Square Stalls (`lx=-36, lz=14`) & Village Stone Well (`lx=-42, lz=16`)
-    for (const [mx, mz, matList] of [[-35.5, 12.5, crimson], [-40.5, 12.5, sapphire]] as Array<[number, number, StaticPieceSpec[]]>) {
-      const my = gY(mx, mz);
-      addBox(timber, 3.4, 1.1, 1.8, mx, my + 0.45, mz);
-      addCyl(timber, 0.1, 0.1, 2.6, 6, mx - 1.5, my + 1.3, mz - 0.8);
-      addCyl(timber, 0.1, 0.1, 2.6, 6, mx + 1.5, my + 1.3, mz - 0.8);
-      addBox(matList, 3.8, 0.22, 2.4, mx, my + 2.55, mz);
-    }
+    // Cottages, Market Stalls, Forge, Well water basin, Granary & Watchtower rendered via RoyalCitadelGlbProps
     const wy = gY(-42.5, 17.5);
-    addCyl(ashlar, 1.45, 1.55, 1.25, 12, -42.5, wy + 0.45, 17.5);
-    addBox(water, 2.2, 0.12, 2.2, -42.5, wy + 0.85, 17.5);
-    addCone(slate, 1.75, 1.25, 4, -42.5, wy + 3.0, 17.5);
-    addCyl(timber, 0.1, 0.1, 2.2, 6, -42.5, wy + 1.8, 16.4);
-    addCyl(timber, 0.1, 0.1, 2.2, 6, -42.5, wy + 1.8, 18.6);
-
-    // Northwest Farmstead Granary, Barn & Haystacks (`lx=-65.5, lz=-28`)
-    const grY = gY(-65.5, -28);
-    addBox(ashlar, 8.2, 1.4, 6.8, -65.5, grY + 0.15, -28);
-    addBox(plaster, 7.6, 4.2, 6.2, -65.5, grY + 2.6, -28);
-    addBox(slate, 8.4, 2.2, 7.0, -65.5, grY + 5.7, -28);
+    addBox(water, 2.0, 0.12, 2.0, -42.5, wy + 0.85, 17.5);
     addCyl(hay, 1.5, 1.7, 2.0, 10, -58.5, gY(-58.5, -25) + 0.85, -25);
     addCyl(hay, 1.3, 1.5, 1.8, 10, -56.0, gY(-56.0, -28.5) + 0.75, -28.5);
-    // Roadside Guard Watchtower greeting arrivals (`lx=-88, lz=-11`)
-    const wtY = gY(-88, -11);
-    addCyl(ashlar, 3.2, 3.6, 12.0, 12, -88, wtY + 5.2, -11);
-    addCone(slate, 4.0, 4.8, 12, -88, wtY + 13.4, -11);
-    addBox(gold, 0.18, 2.6, 0.18, -88, wtY + 16.2, -11);
 
     return [
       { mat: pbr.marbleWall, geo: mergeStaticPieces(marbleW) },
@@ -910,7 +997,8 @@ export const RoyalCitadelComplex: React.FC<RoyalCitadelComplexProps> = ({
     };
   }, [batchedMeshes]);
 
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
+    SHARED_BASIN_WATER_TIME.value = state.clock.elapsedTime;
     const dt = Math.min(delta, 0.05);
     const root = rootRef.current;
     if (!root) return;

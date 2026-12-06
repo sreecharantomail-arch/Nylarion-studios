@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createConfiguredGltfLoader, runStaggeredQueue } from '../gltfLoader';
+import { createSharedWaterBasinMaterial, SHARED_BASIN_WATER_TIME } from './waterBasinMaterial';
 import type { GraphicsQuality } from '../../types/studio';
 import {
   mergeStaticPieces,
@@ -65,8 +66,68 @@ function addCyl(
 
 interface KeepGlbPrim {
   geometry: THREE.BufferGeometry;
-  material: THREE.Material;
+  material: THREE.Material | THREE.Material[];
 }
+
+const KEEP_EXTRA_GLB_PATHS: Record<string, string> = {
+  ancient_brazier: OPEN_WORLD_ASSET_PATHS.ancient_brazier,
+  gothic_cabinet: OPEN_WORLD_ASSET_PATHS.gothic_cabinet,
+  royal_gothic_statue: OPEN_WORLD_ASSET_PATHS.royal_gothic_statue,
+  bridge_ruined_arch: '/models/castles/bridge_ruined_arch.glb',
+  keep_sarcophagus: '/models/castles/keep_sarcophagus.glb',
+  keep_obsidian_throne: '/models/castles/keep_obsidian_throne.glb',
+  keep_rune_stele: '/models/castles/keep_rune_stele.glb',
+};
+
+const KeepInstancedKeyGroup = React.memo(function KeepInstancedKeyGroup({
+  prims,
+  list,
+  castShadow,
+}: {
+  prims: KeepGlbPrim[];
+  list: Array<{ pos: [number, number, number]; rotY: number; scale: number }>;
+  castShadow: boolean;
+}) {
+  const meshes = useMemo(() => {
+    const out: THREE.InstancedMesh[] = [];
+    const m4 = new THREE.Matrix4();
+    const quat = new THREE.Quaternion();
+    const euler = new THREE.Euler();
+    const posV = new THREE.Vector3();
+    const sclV = new THREE.Vector3();
+    for (const p of prims) {
+      const im = new THREE.InstancedMesh(p.geometry, p.material, list.length);
+      im.castShadow = castShadow;
+      im.receiveShadow = true;
+      list.forEach((tr, idx) => {
+        posV.set(tr.pos[0], tr.pos[1], tr.pos[2]);
+        euler.set(0, tr.rotY, 0);
+        quat.setFromEuler(euler);
+        sclV.set(tr.scale, tr.scale, tr.scale);
+        m4.compose(posV, quat, sclV);
+        im.setMatrixAt(idx, m4);
+      });
+      im.instanceMatrix.needsUpdate = true;
+      im.computeBoundingSphere();
+      out.push(im);
+    }
+    return out;
+  }, [prims, list, castShadow]);
+
+  useEffect(() => {
+    return () => {
+      meshes.forEach((im) => im.dispose());
+    };
+  }, [meshes]);
+
+  return (
+    <>
+      {meshes.map((im, idx) => (
+        <primitive key={idx} object={im} />
+      ))}
+    </>
+  );
+});
 
 function ForgottenKeepGlbProps({
   quality,
@@ -82,46 +143,53 @@ function ForgottenKeepGlbProps({
   useEffect(() => {
     if (!startLoading) return;
     let alive = true;
-    const loader = new GLTFLoader();
-    const keys = ['ancient_brazier', 'gothic_cabinet', 'royal_gothic_statue'] as const;
+    const loader = createConfiguredGltfLoader();
+    const keys = [
+      'bridge_ruined_arch',
+      'royal_gothic_statue',
+      'ancient_brazier',
+      'keep_rune_stele',
+      'gothic_cabinet',
+      'keep_obsidian_throne',
+      'keep_sarcophagus',
+    ].filter((k) => k in KEEP_EXTRA_GLB_PATHS);
 
-    Promise.all(
-      keys.map(async (key) => {
-        try {
-          const gltf = await loader.loadAsync(OPEN_WORLD_ASSET_PATHS[key]);
-          if (!alive) return null;
-          const prims: KeepGlbPrim[] = [];
-          gltf.scene.updateMatrixWorld(true);
-          const idMat = new THREE.Matrix4();
-          gltf.scene.traverse((obj) => {
-            const m = obj as THREE.Mesh;
-            if (!m.isMesh || !m.geometry) return;
-            const g = m.geometry.clone();
-            if (!m.matrixWorld.equals(idMat)) g.applyMatrix4(m.matrixWorld);
-            const mat = Array.isArray(m.material) ? m.material[0] : m.material;
-            if (mat) prims.push({ geometry: g, material: mat });
-          });
-          return prims.length > 0 ? { key, prims } : null;
-        } catch {
-          return null;
-        }
-      })
-    ).then((res) => {
-      if (!alive) return;
-      const next: Record<string, KeepGlbPrim[]> = {};
-      for (const r of res) {
-        if (r) next[r.key] = r.prims;
-      }
-      setLoadedMap(next);
+    void runStaggeredQueue<string, { key: string; prims: KeepGlbPrim[] }>({
+      items: keys,
+      concurrency: quality === 'low' ? 1 : 2,
+      yieldMs: 16,
+      isAlive: () => alive,
+      loadItem: async (key) => {
+        const gltf = await loader.loadAsync(KEEP_EXTRA_GLB_PATHS[key]);
+        if (!alive) return null;
+        const prims: KeepGlbPrim[] = [];
+        gltf.scene.updateMatrixWorld(true);
+        const idMat = new THREE.Matrix4();
+        gltf.scene.traverse((obj) => {
+          const m = obj as THREE.Mesh;
+          if (!m.isMesh || !m.geometry) return;
+          const g = m.geometry.clone();
+          if (!m.matrixWorld.equals(idMat)) g.applyMatrix4(m.matrixWorld);
+          const mat = m.material;
+          if (mat && (!Array.isArray(mat) || mat.length > 0)) {
+            prims.push({ geometry: g, material: mat });
+          }
+        });
+        return prims.length > 0 ? { key, prims } : null;
+      },
+      onResult: (res) => {
+        if (!alive) return;
+        setLoadedMap((prev) => ({ ...prev, [res.key]: res.prims }));
+      },
     });
 
     return () => {
       alive = false;
     };
-  }, [startLoading]);
+  }, [startLoading, quality]);
 
-  const instancedEntries = useMemo(() => {
-    const groups: Record<
+  const groups = useMemo(() => {
+    const result: Record<
       string,
       Array<{ pos: [number, number, number]; rotY: number; scale: number }>
     > = {
@@ -141,51 +209,49 @@ function ForgottenKeepGlbProps({
         { pos: [-10.0, 0.85, -7.0], rotY: 0.65, scale: 1.1 },
         { pos: [-10.0, 0.85, 7.0], rotY: Math.PI - 0.65, scale: 1.1 },
       ],
+      bridge_ruined_arch: [{ pos: [-37.5, 0.0, 0.0], rotY: 0, scale: 1.0 }],
+      keep_obsidian_throne: [{ pos: [37.4, 0.9, -1.8], rotY: -Math.PI * 0.5, scale: 0.96 }],
+      keep_sarcophagus: (
+        [
+          [18.8, -10.0], [18.8, -4.0], [18.8, 2.0],
+          [29.5, -10.0], [29.5, -4.0],
+        ] as Array<[number, number]>
+      ).map(([sx, sz]) => ({ pos: [sx, -5.2, sz] as [number, number, number], rotY: 0, scale: 0.96 })),
+      keep_rune_stele: [
+        ...(
+          [
+            [-35, -24, 0.14], [-31, -24, -0.18], [-27, -23, 0.1],
+            [-36, -18, -0.12], [-30, -17, 0.22], [-26, -15, -0.09],
+            [-34, -13, 0.08],
+          ] as Array<[number, number, number]>
+        ).map(([gx, gz, tilt]) => ({
+          pos: [gx, sampleCompoundLocalGroundY(gx, gz, basis), gz] as [number, number, number],
+          rotY: tilt,
+          scale: 0.72,
+        })),
+        { pos: [23.5, -5.2, -8.5] as [number, number, number], rotY: 0, scale: 1.0 },
+      ],
     };
-
-    const result: Array<{ mesh: THREE.InstancedMesh }> = [];
-    const m4 = new THREE.Matrix4();
-    const quat = new THREE.Quaternion();
-    const euler = new THREE.Euler();
-    const posV = new THREE.Vector3();
-    const sclV = new THREE.Vector3();
-
-    for (const [key, list] of Object.entries(groups)) {
-      const prims = loadedMap[key];
-      if (!prims || list.length === 0) continue;
-      for (const p of prims) {
-        const im = new THREE.InstancedMesh(p.geometry, p.material, list.length);
-        im.castShadow = quality === 'high' || quality === 'ultra';
-        im.receiveShadow = true;
-        list.forEach((tr, idx) => {
-          posV.set(tr.pos[0], tr.pos[1], tr.pos[2]);
-          euler.set(0, tr.rotY, 0);
-          quat.setFromEuler(euler);
-          sclV.set(tr.scale, tr.scale, tr.scale);
-          m4.compose(posV, quat, sclV);
-          im.setMatrixAt(idx, m4);
-        });
-        im.instanceMatrix.needsUpdate = true;
-        im.computeBoundingSphere();
-        result.push({ mesh: im });
-      }
-    }
     return result;
-  }, [loadedMap, quality, basis]);
-
-  useEffect(() => {
-    return () => {
-      instancedEntries.forEach((e) => e.mesh.dispose());
-    };
-  }, [instancedEntries]);
+  }, [basis]);
 
   if (!startLoading) return null;
 
+  const castShadow = quality === 'high' || quality === 'ultra';
   return (
     <group>
-      {instancedEntries.map((entry, idx) => (
-        <primitive key={idx} object={entry.mesh} />
-      ))}
+      {Object.entries(groups).map(([key, list]) => {
+        const prims = loadedMap[key];
+        if (!prims || list.length === 0) return null;
+        return (
+          <KeepInstancedKeyGroup
+            key={key}
+            prims={prims}
+            list={list}
+            castShadow={castShadow}
+          />
+        );
+      })}
     </group>
   );
 }
@@ -214,36 +280,23 @@ export const ForgottenKeepComplex: React.FC<ForgottenKeepComplexProps> = ({
   );
 
   const extraMats = useMemo(() => {
-    const obsidian = new THREE.MeshStandardMaterial({
-      color: '#1b2028',
-      roughness: 0.72,
-      metalness: 0.25,
-      envMapIntensity: 0.6,
-    });
-    const weatheredWood = new THREE.MeshStandardMaterial({
-      color: '#3c2e24',
-      roughness: 0.9,
-      metalness: 0.02,
-    });
-    const cryptSlate = new THREE.MeshStandardMaterial({
-      color: '#28303b',
-      roughness: 0.78,
-      metalness: 0.14,
-      envMapIntensity: 0.5,
-    });
-    const rustedIron = new THREE.MeshStandardMaterial({
-      color: '#332924',
-      roughness: 0.62,
-      metalness: 0.68,
-    });
-    const spectralPool = new THREE.MeshStandardMaterial({
+    const obsidian = pbr.obsidianBasalt.clone();
+    obsidian.color.set('#1f2530');
+    const weatheredWood = pbr.oakWood.clone();
+    weatheredWood.color.set('#45352a');
+    weatheredWood.roughness = 0.88;
+    const cryptSlate = pbr.slateRoof.clone();
+    cryptSlate.color.set('#303846');
+    cryptSlate.roughness = 0.78;
+    const rustedIron = pbr.wroughtIron.clone();
+    rustedIron.color.set('#3c2d26');
+    rustedIron.roughness = 0.62;
+    const spectralPool = createSharedWaterBasinMaterial({
       color: '#185e7a',
       emissive: '#0c3b54',
       emissiveIntensity: 0.65,
-      roughness: 0.14,
-      metalness: 0.35,
-      transparent: true,
       opacity: 0.86,
+      causticTint: '#5ee2ff',
     });
     const arcaneFlame = new THREE.MeshStandardMaterial({
       color: '#88f4ff',
@@ -252,12 +305,8 @@ export const ForgottenKeepComplex: React.FC<ForgottenKeepComplexProps> = ({
       roughness: 0.18,
       metalness: 0.2,
     });
-    const tatteredCrimson = new THREE.MeshStandardMaterial({
-      color: '#4f1b24',
-      roughness: 0.92,
-      metalness: 0.02,
-      side: THREE.DoubleSide,
-    });
+    const tatteredCrimson = pbr.crimsonCloth.clone();
+    tatteredCrimson.color.set('#581f2a');
     return {
       obsidian,
       weatheredWood,
@@ -267,7 +316,7 @@ export const ForgottenKeepComplex: React.FC<ForgottenKeepComplexProps> = ({
       arcaneFlame,
       tatteredCrimson,
     };
-  }, []);
+  }, [pbr]);
 
   useEffect(() => {
     return () => {
@@ -291,24 +340,9 @@ export const ForgottenKeepComplex: React.FC<ForgottenKeepComplexProps> = ({
     const gY = (lx: number, lz: number) => sampleCompoundLocalGroundY(lx, lz, basis);
 
     // =========================================================================
-    // 1. RUINED APPROACH BRIDGE, GRAVEYARD & GUARD OUTPOSTS
+    // 1. RUINED APPROACH BRIDGE (sculpted bridge_ruined_arch.glb -37.5, 0, 0), GRAVEYARD & GUARD OUTPOSTS
     // =========================================================================
-    for (let sx = -58; sx <= -36; sx += 5.5) {
-      const sy = gY(sx, 0);
-      addBox(moss, 5.6, 0.75, 6.4, sx, sy - 0.2, 0);
-      const broke = Math.abs(sx) % 11 < 4;
-      addBox(redBrick, 5.0, broke ? 0.45 : 1.05, 0.55, sx, sy + 0.3, -3.1);
-      addBox(redBrick, 5.0, !broke ? 0.42 : 1.05, 0.55, sx, sy + 0.3, 3.1);
-    }
-    // Sloped weathered causeway rising cleanly from approach terrain (-1.98m) to Gatehouse threshold (0.0m)
-    for (let i = 0; i < 10; i++) {
-      const t = (i + 0.5) / 10;
-      const rx = -33.0 + t * 10.6;
-      const ry = -1.98 * (1 - t);
-      addBox(moss, 1.35, 0.9, 6.8, rx, ry - 0.45, 0);
-      addBox(redBrick, 1.35, 0.52, 0.52, rx, ry + 0.25, -3.2);
-      addBox(redBrick, 1.35, 0.52, 0.52, rx, ry + 0.25, 3.2);
-    }
+    // (Legacy boxed ramp & curb slabs removed; walkable collision aligns cleanly with sculpted vaulted arches)
     // South Bastion Breach Steps climbing cleanly from terrain into Bailey
     for (let i = 0; i < 6; i++) {
       const t = (i + 0.5) / 6;
@@ -316,14 +350,13 @@ export const ForgottenKeepComplex: React.FC<ForgottenKeepComplexProps> = ({
       const ry = -1.98 * (1 - t);
       addBox(moss, 5.8, 0.85, 1.0, -5.25, ry - 0.42, rz);
     }
-    // Weathered Graveyard Headstones & Moss Vaults (`LX=-38..-24, LZ=-28..-12`)
+    // Weathered Graveyard Moss Grave Borders (`LX=-38..-24`, headstones rendered via keep_rune_stele.glb)
     for (const [gx, gz, tilt] of [
       [-35, -24, 0.14], [-31, -24, -0.18], [-27, -23, 0.1],
       [-36, -18, -0.12], [-30, -17, 0.22], [-26, -15, -0.09],
       [-34, -13, 0.08],
     ]) {
       const gy = gY(gx, gz);
-      addBox(cryptSlate, 0.85, 1.55, 0.28, gx, gy + 0.65, gz, tilt, 0, tilt * 0.8);
       addBox(moss, 1.15, 0.35, 2.0, gx, gy + 0.12, gz + 0.9, tilt);
     }
     // Crumbled Northwest Guard Outpost Tower (`LX=-52, LZ=14`)
@@ -334,23 +367,23 @@ export const ForgottenKeepComplex: React.FC<ForgottenKeepComplexProps> = ({
     // =========================================================================
     // 2. SHATTERED GATEHOUSE, JAGGED WALLS & COURTYARD BAILEY
     // =========================================================================
-    // Weathered gatehouse walls & twin cracked bastions
-    addBox(moss, 1.65, 9.6, 18.4, -22.0, 4.4, -12.8);
-    addBox(redBrick, 1.65, 8.8, 18.4, -22.0, 4.0, 12.8);
+    // Weathered gatehouse walls & twin cracked bastions (extended to -2.5m footing to meet terrain cleanly)
+    addBox(moss, 1.65, 11.8, 18.4, -22.0, 3.3, -12.8);
+    addBox(redBrick, 1.65, 11.0, 18.4, -22.0, 2.9, 12.8);
     addBox(moss, 2.1, 4.2, 7.6, -22.0, 8.1, 0); // Shattered Gatehouse Lintel
     // Twin jagged broken towers framing portcullis
-    addCyl(redBrick, 3.2, 3.55, 14.5, 12, -22.2, 6.8, -6.2);
-    addCyl(moss, 3.2, 3.55, 10.6, 12, -22.2, 5.0, 6.2); // Cracked short south gate tower!
+    addCyl(redBrick, 3.2, 3.55, 16.6, 12, -22.2, 5.75, -6.2);
+    addCyl(moss, 3.2, 3.55, 12.8, 12, -22.2, 3.9, 6.2); // Cracked short south gate tower!
     // Corner bastions (partially collapsed peaks)
-    addCyl(moss, 3.8, 4.1, 13.0, 12, -22.2, 6.0, -21.8);
-    addCyl(redBrick, 3.8, 4.1, 11.2, 12, -22.2, 5.2, 21.8);
-    addCyl(moss, 4.0, 4.4, 17.5, 12, 40.2, 8.2, -21.8);
-    addCyl(redBrick, 4.0, 4.4, 14.2, 12, 40.2, 6.8, 21.8);
+    addCyl(moss, 3.8, 4.1, 15.0, 12, -22.2, 5.0, -21.8);
+    addCyl(redBrick, 3.8, 4.1, 13.2, 12, -22.2, 4.2, 21.8);
+    addCyl(moss, 4.0, 4.4, 19.8, 12, 40.2, 7.05, -21.8);
+    addCyl(redBrick, 4.0, 4.4, 16.4, 12, 40.2, 5.7, 21.8);
     // North, South (open postern gap [-8..-2.5]) & East curtain walls
-    addBox(moss, 62.0, 8.4, 1.6, 9.0, 4.0, -21.8);
-    addBox(redBrick, 14.0, 7.8, 1.6, -15.0, 3.8, 21.8);
-    addBox(moss, 42.5, 8.2, 1.6, 18.8, 3.9, 21.8);
-    addBox(redBrick, 1.6, 9.2, 43.6, 40.0, 4.3, 0);
+    addBox(moss, 62.0, 10.6, 1.6, 9.0, 2.9, -21.8);
+    addBox(redBrick, 14.0, 10.0, 1.6, -15.0, 2.7, 21.8);
+    addBox(moss, 42.5, 10.4, 1.6, 18.8, 2.8, 21.8);
+    addBox(redBrick, 1.6, 11.4, 43.6, 40.0, 3.2, 0);
 
     // Ivy drapes cascading over shattered Keep masonry & courtyard arches
     for (const [ix, iy, iz, ry] of [
@@ -417,9 +450,8 @@ export const ForgottenKeepComplex: React.FC<ForgottenKeepComplexProps> = ({
     // Pit South Back Wall framing stairwell
     addBox(moss, 5.4, 1.35, 0.7, 23.5, 1.1, 12.2);
 
-    // Ancient Throne Dais (`LX=33..38, LZ=-4..0`)
+    // Ancient Throne Dais (`LX=33..38, LZ=-4..0`; Obsidian Throne sculpted via keep_obsidian_throne.glb)
     addBox(obsidian, 4.4, 0.45, 4.8, 36.2, 0.68, -1.8);
-    addBox(obsidian, 1.6, 2.6, 1.7, 37.6, 1.85, -1.8); // Shattered High Obsidian Throne
     addBox(banner, 0.14, 3.6, 1.35, 37.0, 5.4, -5.8);
     addBox(banner, 0.14, 3.6, 1.35, 18.5, 5.4, -7.2);
 
@@ -479,23 +511,12 @@ export const ForgottenKeepComplex: React.FC<ForgottenKeepComplexProps> = ({
     addBox(moss, 0.9, 5.2, 4.4, 42.6, -2.9, 22.6);
     addBox(moss, 0.9, 5.2, 12.6, 20.4, -2.9, 18.4);
     addBox(moss, 22.4, 5.2, 0.9, 31.6, -2.9, 24.6);
-    // Glowing brazier orbs seated inside Keep & Crypt braziers
+    // Glowing brazier orbs seated inside Keep & Crypt braziers (Sarcophagi & Stele sculpted via GLB)
     for (const [bx, by, bz] of [
       [14.0, 1.15, -3.5], [29.0, 1.15, -3.5], [20.5, -4.55, -5.0], [29.5, -4.55, -5.0],
     ]) {
       addBox(arcane, 0.36, 0.28, 0.36, bx, by, bz);
     }
-
-    // 6 Carved Stone Sarcophagi, Vault Rib Arches & Epitaph Stele (`LX=23.5, LZ=-8.5`)
-    for (const [sx, sz] of [
-      [18.8, -10.0], [18.8, -4.0], [18.8, 2.0],
-      [29.5, -10.0], [29.5, -4.0],
-    ]) {
-      addBox(cryptSlate, 1.35, 0.92, 2.55, sx, -4.74, sz);
-      addBox(obsidian, 1.45, 0.22, 2.65, sx, -4.22, sz);
-    }
-    addBox(obsidian, 1.9, 2.4, 0.65, 23.5, -4.0, -8.5);
-    addBox(arcane, 1.1, 0.45, 0.7, 23.5, -3.4, -8.5); // Glowing Runic Tomb Inscription!
 
     // Glowing Arcane Runic Torch Spheres across Crypt & Cavern (zero PointLights!)
     for (const [rx, rz] of [
@@ -548,6 +569,7 @@ export const ForgottenKeepComplex: React.FC<ForgottenKeepComplexProps> = ({
   }, [batchedMeshes]);
 
   useFrame((state, delta) => {
+    SHARED_BASIN_WATER_TIME.value = state.clock.elapsedTime;
     const dt = Math.min(delta, 0.05);
     const root = rootRef.current;
     if (!root) return;

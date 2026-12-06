@@ -20,6 +20,8 @@ export interface WorldDiscoveryLandmark {
   category: DiscoveryCategory;
   latDeg: number;
   lonDeg: number;
+  spawnLatDeg?: number;
+  spawnLonDeg?: number;
   dir: THREE.Vector3;
   radiusM: number;
   isSecret?: boolean;
@@ -53,6 +55,8 @@ function mkLandmark(spec: {
   dir?: THREE.Vector3;
   latDeg?: number;
   lonDeg?: number;
+  spawnLatDeg?: number;
+  spawnLonDeg?: number;
   radiusM?: number;
   isSecret?: boolean;
   requiresRoomId?: string;
@@ -71,6 +75,8 @@ function mkLandmark(spec: {
     category: spec.category,
     latDeg,
     lonDeg,
+    spawnLatDeg: spec.spawnLatDeg,
+    spawnLonDeg: spec.spawnLonDeg,
     dir,
     radiusM: spec.radiusM ?? 32,
     isSecret: Boolean(spec.isSecret),
@@ -91,6 +97,8 @@ export const WORLD_DISCOVERY_LANDMARKS: WorldDiscoveryLandmark[] = [
     region: 'forest-royal',
     category: 'castle',
     dir: LANDMARKS_GEO.royalCitadel,
+    spawnLatDeg: 12.0258,
+    spawnLonDeg: -1.51416,
     radiusM: 48,
     description:
       'Seat of the Sunspire Kingdom—featuring twin Gatehouse towers, Marble Fountain Courtyard, Throne Hall, Library, Sovereign Bedchamber, Royal Stables, Formal Gardens, and Artisan Village.',
@@ -115,6 +123,8 @@ export const WORLD_DISCOVERY_LANDMARKS: WorldDiscoveryLandmark[] = [
     category: 'secret',
     requiresRoomId: 'royal_treasury',
     dir: LANDMARKS_GEO.royalCitadel,
+    spawnLatDeg: 12.13419,
+    spawnLonDeg: -1.51418,
     radiusM: 55,
     isSecret: true,
     description:
@@ -140,6 +150,8 @@ export const WORLD_DISCOVERY_LANDMARKS: WorldDiscoveryLandmark[] = [
     region: 'forest-royal',
     category: 'castle',
     dir: LANDMARKS_GEO.ancientKeep,
+    spawnLatDeg: 18.49972,
+    spawnLonDeg: -6.82405,
     radiusM: 52,
     description:
       'Crumbled red-brick and moss bastion contrasting against the distant white Sunspire—concealing an abandoned Throne Room, shattered ramparts, and deep stone crypts.',
@@ -152,6 +164,8 @@ export const WORLD_DISCOVERY_LANDMARKS: WorldDiscoveryLandmark[] = [
     category: 'secret',
     requiresRoomId: 'keep_secret_vault',
     dir: LANDMARKS_GEO.ancientKeep,
+    spawnLatDeg: 18.49972,
+    spawnLonDeg: -6.82405,
     radiusM: 55,
     isSecret: true,
     description:
@@ -179,6 +193,8 @@ export const WORLD_DISCOVERY_LANDMARKS: WorldDiscoveryLandmark[] = [
     region: 'desert-dunes',
     category: 'overlook',
     dir: LANDMARKS_GEO.desertOasis,
+    spawnLatDeg: 12.21523,
+    spawnLonDeg: 72.49788,
     radiusM: 42,
     description:
       'A cool turquoise oasis spring fed by deep bedrock aquifers, circled by palms, coastal ferns, lizards, and desert birds.',
@@ -310,6 +326,8 @@ export const WORLD_DISCOVERY_LANDMARKS: WorldDiscoveryLandmark[] = [
     region: 'sapphire-ocean',
     category: 'camp',
     dir: LANDMARKS_GEO.harborPier,
+    spawnLatDeg: 10.30416,
+    spawnLonDeg: -31.78,
     radiusM: 36,
     description:
       'Deep timber maritime quay anchoring two ocean-going tall ships amidst glistening shallow turquoise coral reefs.',

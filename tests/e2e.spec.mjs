@@ -99,13 +99,53 @@ try {
     assert.ok(h1Count >= 1, `Route ${r} missing <h1>`);
   }
 
-  // 2. Test 3D Universe, Horse GLB skeleton & chapter transitions
+  // 2. Test 3D Universe, Header spacing, Header Skeletal Gait Mixer toggle & chapter transitions
   await page.goto(`${baseUrl}/universe`, { waitUntil: 'networkidle' });
-  await page.waitForSelector('text=20 Bones Active', { timeout: 10000 });
+  await page.waitForSelector('[data-horse-bones="20"]', { timeout: 15000 });
+  assert.equal(
+    await page.locator('#skeletal-gait-mixer-panel').count(),
+    0,
+    'Skeletal Gait Mixer must stay closed by default until opened from header'
+  );
+
+  // Verify header layout: logo at left end with gap before Universe, single-line nav/buttons, Gait button before Sound
+  const headerMetrics = await page.evaluate(() => {
+    const logo = document.querySelector('header a[href="/"]');
+    const universeLink = document.querySelector('header nav a[href="/universe"]');
+    const gaitBtn = document.querySelector('header button[aria-controls="skeletal-gait-mixer-panel"]');
+    const soundBtn = document.querySelector('header button[aria-label*="studio audio"]');
+    const navLinks = [...document.querySelectorAll('header nav a')];
+    return {
+      logoRect: logo?.getBoundingClientRect().toJSON(),
+      universeRect: universeLink?.getBoundingClientRect().toJSON(),
+      gaitRect: gaitBtn?.getBoundingClientRect().toJSON(),
+      soundRect: soundBtn?.getBoundingClientRect().toJSON(),
+      maxNavHeight: Math.max(...navLinks.map((el) => el.getBoundingClientRect().height)),
+      docOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+    };
+  });
+  assert.ok(headerMetrics.logoRect && headerMetrics.logoRect.x <= 40, 'Logo must sit at left end of header');
+  assert.ok(
+    headerMetrics.universeRect.x - (headerMetrics.logoRect.x + headerMetrics.logoRect.width) >= 18,
+    'Expected clear gap between logo and Universe link'
+  );
+  assert.ok(
+    headerMetrics.gaitRect &&
+      headerMetrics.soundRect &&
+      headerMetrics.gaitRect.x + headerMetrics.gaitRect.width <= headerMetrics.soundRect.x,
+    'Gait Mixer button must sit in front (left) of Sound On/Off button'
+  );
+  assert.ok(headerMetrics.maxNavHeight <= 36, 'Header nav links must remain single-line');
+  assert.equal(headerMetrics.docOverflow, false, 'Header must not cause horizontal overflow');
+
+  await page.getByRole('button', { name: 'Open skeletal gait mixer' }).click();
+  await page.waitForSelector('text=20 Bones Active', { timeout: 8000 });
   await page.getByRole('button', { name: /Ch\. III/i }).click();
   await page.getByRole('button', { name: 'Gallop' }).click();
   await page.getByRole('button', { name: 'Trot' }).click();
   await page.getByRole('button', { name: 'Walk' }).click();
+  await page.getByRole('button', { name: 'Close skeletal gait mixer' }).click();
+  assert.equal(await page.locator('#skeletal-gait-mixer-panel').count(), 0);
 
   // Audio starts muted by default and toggles cleanly
   const muteBtn = page.getByRole('button', { name: /Unmute studio audio/i });

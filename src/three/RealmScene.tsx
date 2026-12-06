@@ -11,10 +11,13 @@ import {
   ShieldAlert,
   SkipForward,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { useStudioAudio } from '../context/AudioContext';
 import { useStudio } from '../context/StudioContext';
-import type { ChapterId } from '../types/studio';
+import type { ChapterId, GraphicsQuality } from '../types/studio';
+import { PLANET_QUALITY_PROFILES } from './planet/planetQuality';
+import { SkyPmremProbe } from './SkyPmremSystem';
 import {
   CHAPTERS,
   sampleTerrainY,
@@ -49,6 +52,84 @@ interface ExploreCameraState {
   distance: number;
   lastDragMs: number;
 }
+
+const _uUp = new THREE.Vector3(0, 1, 0);
+const _uSunDir = new THREE.Vector3(0.45, 0.56, -0.68).normalize();
+const _uZenith = new THREE.Color('#0f2338');
+const _uHorizon = new THREE.Color('#1c3344');
+const _uSunCol = new THREE.Color('#ffecc8');
+const _uGroundCol = new THREE.Color('#1e2c1b');
+const _uHorizTint = new THREE.Color('#355670');
+
+const UniverseSkyPmremSync: React.FC<{
+  quality: GraphicsQuality;
+  activeChapter: ChapterId;
+  exploreMode: boolean;
+  horseLiveRef: React.MutableRefObject<HorseLiveTransform>;
+  paused: boolean;
+}> = ({ quality, activeChapter, exploreMode, horseLiveRef, paused }) => {
+  const { gl, scene } = useThree();
+  const probeRef = useRef<SkyPmremProbe | null>(null);
+  const qRef = useRef(PLANET_QUALITY_PROFILES[quality]);
+  qRef.current = PLANET_QUALITY_PROFILES[quality];
+
+  useEffect(() => {
+    const q = qRef.current;
+    const probe = new SkyPmremProbe(gl, {
+      eqWidth: q.pmremEqWidth,
+      eqHeight: q.pmremEqHeight,
+      minUpdateIntervalSec: q.pmremMinIntervalSec,
+      intensity: q.environmentIntensity,
+    });
+    probeRef.current = probe;
+    return () => {
+      probe.dispose(scene);
+      probeRef.current = null;
+    };
+  }, [gl, scene]);
+
+  useEffect(() => {
+    const q = PLANET_QUALITY_PROFILES[quality];
+    probeRef.current?.setConfig({
+      eqWidth: q.pmremEqWidth,
+      eqHeight: q.pmremEqHeight,
+      minUpdateIntervalSec: q.pmremMinIntervalSec,
+      intensity: q.environmentIntensity,
+    });
+  }, [quality]);
+
+  useFrame((_, rawDelta) => {
+    const probe = probeRef.current;
+    if (!probe || paused) return;
+    const hp = horseLiveRef.current.position;
+    const areaId = exploreMode ? getAreaInfoAtPosition(hp.x, hp.z).chapterId : activeChapter;
+    const cfg = CHAPTERS[areaId];
+    const q = PLANET_QUALITY_PROFILES[quality];
+    scene.environmentIntensity = q.environmentIntensity;
+
+    _uZenith.set(cfg.skyTop);
+    _uHorizon.set(cfg.fogColor).lerp(_uHorizTint, 0.34);
+    _uSunDir
+      .set(areaId === 6 ? 70 : 26, 38, areaId === 6 ? -62 : areaId === 7 ? -128 : -16)
+      .normalize();
+
+    probe.update(gl, scene, Math.min(rawDelta, 0.25), {
+      upDir: _uUp,
+      sunDir: _uSunDir,
+      zenithColor: _uZenith,
+      horizonColor: _uHorizon,
+      sunColor: _uSunCol,
+      groundColor: _uGroundCol,
+      dayFactor: areaId === 7 ? 0.55 : areaId === 6 ? 0.92 : 0.78,
+      twilightFactor: areaId === 4 || areaId === 6 ? 0.24 : 0.14,
+      stormFactor: areaId === 7 ? 0.22 : 0.0,
+      lightning: 0,
+      orbitGlobe: 0,
+    });
+  });
+
+  return null;
+};
 
 interface CameraRigProps {
   chapter: ChapterId;
@@ -227,7 +308,16 @@ interface RealmSceneProps {
 
 export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onEnterStudio }) => {
   const navigate = useNavigate();
-  const { quality, reducedMotion, activeChapter, setActiveChapter, guideOpen } = useStudio();
+  const {
+    quality,
+    reducedMotion,
+    activeChapter,
+    setActiveChapter,
+    gaitMixerOpen,
+    setGaitMixerOpen,
+    registerGaitMixer,
+    guideOpen,
+  } = useStudio();
   const { playChime, playHoofStep, muted, toggleMute } = useStudioAudio();
   const { isMobileDevice, isPortrait, isLandscape } = useMobileOrientation();
 
@@ -267,6 +357,8 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
   }, []);
+
+  useEffect(() => registerGaitMixer(), [registerGaitMixer]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -336,6 +428,7 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
     setFreeExplore(false);
     setSelectedMarker(null);
     setManualGait(null);
+    setGaitMixerOpen(false);
     exploreCamRef.current = { yawOffset: 0, pitch: 0.24, distance: 6.4, lastDragMs: 0 };
     tryLockLandscapeOrientation();
     setExploreMode(true);
@@ -374,6 +467,7 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
     <section
       ref={containerRef}
       aria-label="Nylarion 3D Fantasy Realm"
+      data-horse-bones={assetReport.bonesCount}
       onPointerDown={(e) => {
         if (blockedByPortrait || !exploreMode || !(e.target instanceof HTMLCanvasElement)) return;
         dragPointerRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
@@ -414,6 +508,9 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
           shadows={quality === 'low' ? false : quality === 'medium' ? 'percentage' : 'soft'}
           dpr={quality === 'ultra' ? [1, 2] : quality === 'high' ? [1, 1.5] : [1, 1]}
           frameloop={paused ? 'never' : 'always'}
+          onCreated={({ gl }) => {
+            gl.debug.checkShaderErrors = window.location.port === '5173';
+          }}
           gl={{
             antialias: quality === 'high' || quality === 'ultra',
             powerPreference: 'high-performance',
@@ -423,7 +520,14 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
           camera={{ position: [4.8, 3.2, 31.5], fov: 46, near: 0.25, far: 300 }}
           className="!absolute inset-0 w-full h-full"
         >
-          <hemisphereLight args={['#9ec3ea', '#1e2c1b', chapterConfig.ambientIntensity * 1.28]} />
+          <hemisphereLight args={['#9ec3ea', '#1e2c1b', chapterConfig.ambientIntensity * 1.06]} />
+          <UniverseSkyPmremSync
+            quality={quality}
+            activeChapter={activeChapter}
+            exploreMode={exploreMode}
+            horseLiveRef={horseLiveRef}
+            paused={paused}
+          />
           <directionalLight
             position={[
               (activeChapter === 6 ? 44 : 0) + 26,
@@ -474,7 +578,7 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
             layout={forestLayout}
             activeChapter={activeChapter}
             skyTopColor={chapterConfig.skyTop}
-            heroReady={assetReport.source !== 'loading'}
+            heroReady={assetReport.source !== 'loading' && !blockedByPortrait}
             paused={paused}
             selectedMarkerId={selectedMarker?.id ?? null}
             onSelectMarker={(m) => {
@@ -519,7 +623,7 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
               }
             : undefined
         }
-        className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 pt-6 [@media(max-height:520px)]:pt-2 flex flex-col md:flex-row [@media(max-height:520px)]:flex-row md:items-start md:justify-between gap-4 [@media(max-height:520px)]:gap-2.5 pointer-events-none"
+        className={`relative ${gaitMixerOpen && !exploreMode ? 'z-30' : 'z-10'} max-w-7xl mx-auto px-4 sm:px-6 pt-6 [@media(max-height:520px)]:pt-2 flex flex-col md:flex-row [@media(max-height:520px)]:flex-row md:items-start md:justify-between gap-4 [@media(max-height:520px)]:gap-2.5 pointer-events-none`}
       >
         {!exploreMode ? (
           <div className="pointer-events-auto max-w-xl [@media(max-height:520px)]:max-w-md ny-panel rounded-2xl p-5 [@media(max-height:520px)]:p-2.5 backdrop-blur-md">
@@ -633,59 +737,71 @@ export const RealmScene: React.FC<RealmSceneProps> = ({ compactHero = false, onE
         )}
 
         {/* Right HUD: Skeletal Gait Animation State Switcher + Transparent Asset Status */}
-        <div
-          className={`pointer-events-auto ny-panel rounded-2xl p-4 [@media(max-height:520px)]:p-2.5 w-full md:w-72 lg:w-80 backdrop-blur-md space-y-3 [@media(max-height:520px)]:space-y-1.5 md:ml-auto ${
-            exploreMode ? 'hidden' : ''
-          }`}
-        >
-          <div className="flex items-center justify-between">
-            <span className="font-sub text-[11px] font-bold tracking-[0.22em] uppercase text-gold flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5" />
-              Skeletal Gait Mixer
-            </span>
-            <span className="text-[11px] font-sub text-cyan-mist">
-              {assetReport.bonesCount > 0 ? `${assetReport.bonesCount} Bones Active` : 'Concept Fallback'}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-4 gap-1.5">
-            {(['Idle', 'Walk', 'Trot', 'Gallop', 'TurnLeft', 'TurnRight', 'Stop'] as HorseGait[]).map(
-              (g) => (
-                <button
-                  key={g}
-                  type="button"
-                  onClick={() => setManualGait(g)}
-                  className={`py-1.5 px-1 rounded text-[11px] font-sub font-bold tracking-wider uppercase transition ${
-                    activeGait === g
-                      ? 'bg-cyan-electric text-obsidian'
-                      : 'bg-slate-900/90 text-slate-300 border border-slate-800 hover:border-cyan-electric/45'
-                  }`}
-                >
-                  {g === 'TurnLeft' ? 'Turn L' : g === 'TurnRight' ? 'Turn R' : g}
-                </button>
-              )
-            )}
-            <button
-              type="button"
-              onClick={() => setManualGait(null)}
-              title="Reset gait to chapter choreography"
-              className="py-1.5 px-1 rounded text-[11px] font-sub font-semibold uppercase bg-slate-900/90 text-gold border border-gold/25 hover:border-gold flex items-center justify-center gap-1"
-            >
-              <RotateCcw className="w-3 h-3" />
-              Auto
-            </button>
-          </div>
-
-          {assetReport.source === 'preview' && (
-            <p className="text-[11px] text-slate-400 leading-snug flex items-start gap-1.5 border-t border-slate-800/80 pt-2 [@media(max-height:520px)]:hidden">
-              <ShieldAlert className="w-3.5 h-3.5 text-gold shrink-0 mt-0.5" />
-              <span>
-                Using auto-rigged preview GLB (20-bone AnimationMixer from Tripo mesh). Drop artist-rigged Blender GLB at{' '}
-                <code className="text-cyan-mist">/models/nylarion-horse.glb</code> for final textures.
+        {gaitMixerOpen && !exploreMode && (
+          <div
+            id="skeletal-gait-mixer-panel"
+            className="pointer-events-auto ny-panel bg-obsidian/95 shadow-2xl rounded-2xl p-4 [@media(max-height:520px)]:p-2.5 w-full md:w-72 lg:w-80 backdrop-blur-md space-y-3 [@media(max-height:520px)]:space-y-1.5 md:ml-auto"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-sub text-[11px] font-bold tracking-[0.22em] uppercase text-gold flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5" />
+                Skeletal Gait Mixer
               </span>
-            </p>
-          )}
-        </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-[11px] font-sub text-cyan-mist">
+                  {assetReport.bonesCount > 0 ? `${assetReport.bonesCount} Bones Active` : 'Concept Fallback'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setGaitMixerOpen(false)}
+                  aria-label="Hide gait panel"
+                  title="Close Skeletal Gait Mixer"
+                  className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 transition"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-4 gap-1.5">
+              {(['Idle', 'Walk', 'Trot', 'Gallop', 'TurnLeft', 'TurnRight', 'Stop'] as HorseGait[]).map(
+                (g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => setManualGait(g)}
+                    className={`py-1.5 px-1 rounded text-[11px] font-sub font-bold tracking-wider uppercase transition ${
+                      activeGait === g
+                        ? 'bg-cyan-electric text-obsidian'
+                        : 'bg-slate-900/90 text-slate-300 border border-slate-800 hover:border-cyan-electric/45'
+                    }`}
+                  >
+                    {g === 'TurnLeft' ? 'Turn L' : g === 'TurnRight' ? 'Turn R' : g}
+                  </button>
+                )
+              )}
+              <button
+                type="button"
+                onClick={() => setManualGait(null)}
+                title="Reset gait to chapter choreography"
+                className="py-1.5 px-1 rounded text-[11px] font-sub font-semibold uppercase bg-slate-900/90 text-gold border border-gold/25 hover:border-gold flex items-center justify-center gap-1"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Auto
+              </button>
+            </div>
+
+            {assetReport.source === 'preview' && (
+              <p className="text-[11px] text-slate-400 leading-snug flex items-start gap-1.5 border-t border-slate-800/80 pt-2 [@media(max-height:520px)]:hidden">
+                <ShieldAlert className="w-3.5 h-3.5 text-gold shrink-0 mt-0.5" />
+                <span>
+                  Using auto-rigged preview GLB (20-bone AnimationMixer from Tripo mesh). Drop artist-rigged Blender GLB at{' '}
+                  <code className="text-cyan-mist">/models/nylarion-horse.glb</code> for final textures.
+                </span>
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Contextual Popup when visitor clicks a Waystone or Kingdom Beacon */}

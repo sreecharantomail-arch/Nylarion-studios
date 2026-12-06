@@ -9,6 +9,7 @@ import {
   samplePlanetSurface,
 } from './planetMath';
 import { PLANET_QUALITY_PROFILES } from './planetQuality';
+import { disposeTerrainNrArrayTexture, loadTerrainNrArrayTexture } from './loadTerrainNrArray';
 import { evaluateQuadtreeLeaves, type QuadtreeNodeSpec } from './planetQuadtree';
 
 interface Props {
@@ -86,6 +87,7 @@ function buildQuadtreeTerrainTileGeometry(node: QuadtreeNodeSpec, seg: number): 
   const normals = new Float32Array(totalVerts * 3);
   const triPos = new Float32Array(totalVerts * 3);
   const sphereDirs = new Float32Array(totalVerts * 3);
+  const elevM = new Float32Array(totalVerts);
   const biomeA = new Float32Array(totalVerts * 4);
   const biomeB = new Float32Array(totalVerts * 4);
 
@@ -137,6 +139,7 @@ function buildQuadtreeTerrainTileGeometry(node: QuadtreeNodeSpec, seg: number): 
         sphereDirs[p3] = dx;
         sphereDirs[p3 + 1] = dy;
         sphereDirs[p3 + 2] = dz;
+        elevM[ptr] = surf.height;
 
         const p4 = ptr * 4;
         biomeA[p4] = surf.biomes.forest;
@@ -221,6 +224,7 @@ function buildQuadtreeTerrainTileGeometry(node: QuadtreeNodeSpec, seg: number): 
   geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   geo.setAttribute('aTriPos', new THREE.BufferAttribute(triPos, 3));
   geo.setAttribute('aSphereDir', new THREE.BufferAttribute(sphereDirs, 3));
+  geo.setAttribute('aElevM', new THREE.BufferAttribute(elevM, 1));
   geo.setAttribute('aBiomeA', new THREE.BufferAttribute(biomeA, 4));
   geo.setAttribute('aBiomeB', new THREE.BufferAttribute(biomeB, 4));
   geo.setIndex(new THREE.BufferAttribute(getTerrainIndexTemplate(seg), 1));
@@ -255,18 +259,23 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
     []
   );
 
+  const biomeNrArray = useMemo(
+    () => loadTerrainNrArrayTexture('/assets/planet/textures/biome_nr_array.webp', 512, 8, 2),
+    []
+  );
+
   const fastTriplanarUniform = useMemo(() => ({ value: 0 }), []);
   const wetnessUniform = useMemo(() => ({ value: 0 }), []);
 
   const material = useMemo(() => {
     const mat = new THREE.MeshStandardMaterial({
-      map: textures.forestGround,
+      color: '#ffffff',
       roughness: 0.88,
       metalness: 0.02,
       envMapIntensity: 0.0,
     });
 
-    mat.customProgramCacheKey = () => 'nylarion-planet-quadtree-triplanar-v6';
+    mat.customProgramCacheKey = () => 'nylarion-planet-quadtree-triplanar-v7-nr-noenv';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uForestDiff = { value: textures.forestGround };
       shader.uniforms.uDesertSand = { value: textures.desertSand };
@@ -276,6 +285,7 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
       shader.uniforms.uMountainRock = { value: textures.mountainRock };
       shader.uniforms.uBeachSand = { value: textures.beachSand };
       shader.uniforms.uCoralBed = { value: textures.coralBed };
+      shader.uniforms.uBiomeNRArray = { value: biomeNrArray };
       shader.uniforms.uFastTriplanar = fastTriplanarUniform;
       shader.uniforms.uWetness = wetnessUniform;
 
@@ -285,6 +295,7 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
           `#include <common>
            attribute vec3 aTriPos;
            attribute vec3 aSphereDir;
+           attribute float aElevM;
            attribute vec4 aBiomeA;
            attribute vec4 aBiomeB;
            varying vec3 vTriPosP;
@@ -292,6 +303,7 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
            varying vec3 vWorldNormP;
            varying vec4 vBiomeAP;
            varying vec4 vBiomeBP;
+           varying float vElevSeaP;
            varying float vCamDistP;`
         )
         .replace(
@@ -302,6 +314,7 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
            vWorldNormP = normalize(mat3(modelMatrix) * normal);
            vBiomeAP = aBiomeA;
            vBiomeBP = aBiomeB;
+           vElevSeaP = aElevM;
            vec4 wPosP = modelMatrix * vec4(transformed, 1.0);
            vCamDistP = length(cameraPosition - wPosP.xyz);`
         );
@@ -310,6 +323,7 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
         .replace(
           '#include <common>',
           `#include <common>
+           precision highp sampler2DArray;
            uniform sampler2D uForestDiff;
            uniform sampler2D uDesertSand;
            uniform sampler2D uDesertRock;
@@ -318,6 +332,7 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
            uniform sampler2D uMountainRock;
            uniform sampler2D uBeachSand;
            uniform sampler2D uCoralBed;
+           uniform sampler2DArray uBiomeNRArray;
            uniform float uFastTriplanar;
            uniform float uWetness;
            varying vec3 vTriPosP;
@@ -325,27 +340,51 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
            varying vec3 vWorldNormP;
            varying vec4 vBiomeAP;
            varying vec4 vBiomeBP;
+           varying float vElevSeaP;
            varying float vCamDistP;
 
-           // Scale factors keep exact integer repeats over PERIOD_M = 50.0 m across seams.
+           // Scale factors keep exact integer repeats over PERIOD_M = 50.0 m across seams (0.02=1, 0.04=2, 0.06=3, 0.08=4, 0.10=5, 0.14=7).
            // Single-axis dominant planar lookup on LOW, Orbit, or distant pixels (>88m) saves 3x texture bandwidth.
            vec3 sampleTriplanar(sampler2D tex, vec3 p, vec3 triW, float scale, float distM) {
-             vec3 res = vec3(0.0);
-             if (uFastTriplanar > 0.5 || distM > 88.0) {
+             if (uFastTriplanar > 0.5 || distM > 88.0 || max(max(triW.x, triW.y), triW.z) > 0.78) {
                if (triW.y >= triW.x && triW.y >= triW.z) {
-                 res = texture2D(tex, p.xz * scale).rgb;
+                 return texture2D(tex, p.xz * scale).rgb;
                } else if (triW.x >= triW.z) {
-                 res = texture2D(tex, p.yz * scale).rgb;
+                 return texture2D(tex, p.yz * scale).rgb;
                } else {
-                 res = texture2D(tex, p.xy * scale).rgb;
+                 return texture2D(tex, p.xy * scale).rgb;
                }
-             } else {
-               vec3 xProj = texture2D(tex, p.yz * scale).rgb;
-               vec3 yProj = texture2D(tex, p.xz * scale).rgb;
-               vec3 zProj = texture2D(tex, p.xy * scale).rgb;
-               res = xProj * triW.x + yProj * triW.y + zProj * triW.z;
              }
-             return res;
+             vec3 xProj = texture2D(tex, p.yz * scale).rgb;
+             vec3 yProj = texture2D(tex, p.xz * scale).rgb;
+             vec3 zProj = texture2D(tex, p.xy * scale).rgb;
+             return xProj * triW.x + yProj * triW.y + zProj * triW.z;
+           }
+
+           // Packed Normal.xy + Roughness lookup from single WebGL2 DataArrayTexture (dominant axis when flat/medium)
+           void sampleBiomeNR(
+             float layerIdx,
+             vec3 p,
+             vec3 triW,
+             float scale,
+             out vec3 outWorldOff,
+             out float outRough
+           ) {
+             vec3 nr;
+             if (triW.y >= triW.x && triW.y >= triW.z) {
+               nr = texture(uBiomeNRArray, vec3(p.xz * scale, layerIdx)).rgb;
+               vec2 nxy = nr.xy * 2.0 - 1.0;
+               outWorldOff = vec3(nxy.x, 0.0, nxy.y);
+             } else if (triW.x >= triW.z) {
+               nr = texture(uBiomeNRArray, vec3(p.yz * scale, layerIdx)).rgb;
+               vec2 nxy = nr.xy * 2.0 - 1.0;
+               outWorldOff = vec3(0.0, nxy.x, nxy.y);
+             } else {
+               nr = texture(uBiomeNRArray, vec3(p.xy * scale, layerIdx)).rgb;
+               vec2 nxy = nr.xy * 2.0 - 1.0;
+               outWorldOff = vec3(nxy.x, nxy.y, 0.0);
+             }
+             outRough = nr.z;
            }`
         )
         .replace(
@@ -353,7 +392,13 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
           `#include <map_fragment>
            vec3 an = pow(abs(normalize(vSphereDirP)), vec3(4.0));
            vec3 triW = an / max(0.0001, an.x + an.y + an.z);
-           float slope = clamp(1.0 - max(0.0, dot(normalize(vWorldNormP), normalize(vSphereDirP))), 0.0, 1.0);
+           vec3 nGeoW = normalize(vWorldNormP);
+           float slope = clamp(1.0 - max(0.0, dot(nGeoW, normalize(vSphereDirP))), 0.0, 1.0);
+
+           // Seamless continuous 3D spherical anti-tiling macro+mid patch variation (zero duplicate diffuse fetches)
+           float macroVar = sin(vSphereDirP.x * 260.0 + vSphereDirP.z * 190.0) * cos(vSphereDirP.y * 230.0 - vSphereDirP.x * 170.0);
+           float midVar = sin(vSphereDirP.z * 920.0 - vSphereDirP.y * 830.0) * cos(vSphereDirP.x * 890.0 + vSphereDirP.z * 760.0);
+           float detailPatch = 0.5 + 0.34 * macroVar + 0.16 * midVar;
 
            vec3 baseCol = vec3(0.16, 0.28, 0.14);
            float totalW = 0.0;
@@ -361,26 +406,31 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
 
            float wFor = clamp(vBiomeAP.x, 0.0, 1.2);
            if (wFor > 0.02) {
-             vec3 fCol = sampleTriplanar(uForestDiff, vTriPosP, triW, 0.08, vCamDistP) * vec3(0.50, 0.92, 0.38);
+             vec3 fCol = sampleTriplanar(uForestDiff, vTriPosP, triW, 0.08, vCamDistP);
+             fCol *= mix(vec3(0.45, 0.85, 0.34), vec3(0.56, 0.98, 0.42), clamp(detailPatch, 0.0, 1.0));
              accum += fCol * wFor;
              totalW += wFor;
            }
 
            float wDes = clamp(vBiomeAP.y, 0.0, 1.2);
+           float cliffT = 0.0;
            if (wDes > 0.02) {
-             vec3 sCol = sampleTriplanar(uDesertSand, vTriPosP, triW, 0.08, vCamDistP) * vec3(1.16, 0.92, 0.56);
-             if (slope > 0.14) {
+             vec3 sCol = sampleTriplanar(uDesertSand, vTriPosP, triW, 0.08, vCamDistP);
+             sCol *= mix(vec3(1.10, 0.87, 0.52), vec3(1.22, 0.97, 0.60), clamp(detailPatch, 0.0, 1.0));
+             cliffT = smoothstep(0.14, 0.42, slope);
+             if (cliffT > 0.02) {
                vec3 cliffCol = sampleTriplanar(uDesertRock, vTriPosP, triW, 0.06, vCamDistP) * vec3(1.12, 0.72, 0.45);
-               sCol = mix(sCol, cliffCol, smoothstep(0.14, 0.42, slope));
+               sCol = mix(sCol, cliffCol, cliffT);
              }
              accum += sCol * wDes;
              totalW += wDes;
            }
 
            float wFrz = clamp(vBiomeAP.z, 0.0, 1.2);
+           float iceBlend = 0.0;
            if (wFrz > 0.02) {
-             vec3 snowCol = sampleTriplanar(uSnowDunes, vTriPosP, triW, 0.08, vCamDistP) * vec3(0.96, 1.0, 1.08);
-             float iceBlend = clamp(smoothstep(0.18, 0.46, slope) + vBiomeBP.w * 0.85, 0.0, 1.0);
+             vec3 snowCol = sampleTriplanar(uSnowDunes, vTriPosP, triW, 0.08, vCamDistP) * mix(vec3(0.93, 0.98, 1.06), vec3(0.99, 1.02, 1.09), clamp(detailPatch, 0.0, 1.0));
+             iceBlend = clamp(smoothstep(0.18, 0.46, slope) + vBiomeBP.w * 0.85, 0.0, 1.0);
              if (iceBlend > 0.02) {
                vec3 iceCol = mix(vec3(0.58, 0.84, 0.98), sampleTriplanar(uGlacierIce, vTriPosP, triW, 0.06, vCamDistP) * vec3(1.15, 1.45, 1.75), 0.7);
                snowCol = mix(snowCol, iceCol, iceBlend);
@@ -402,10 +452,19 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
 
            float steepCliff = smoothstep(0.30, 0.58, slope) * (1.0 - wDes * 0.75);
            float wRock = clamp(max(vBiomeBP.x, steepCliff * 0.76), 0.0, 1.0);
+           // Subtle high-altitude rock weathering grain (reuses detailPatch; zero extra texture fetches)
            if (wRock > 0.03) {
              vec3 rFine = sampleTriplanar(uMountainRock, vTriPosP, triW, 0.14, vCamDistP);
              vec3 rCoarse = sampleTriplanar(uMountainRock, vTriPosP, triW, 0.04, vCamDistP);
-             vec3 rCol = mix(rCoarse, rFine, 0.55) * vec3(0.84, 0.88, 0.95);
+             vec3 rCol = mix(rCoarse, rFine, 0.55) * mix(vec3(0.78, 0.82, 0.89), vec3(0.92, 0.95, 0.99), clamp(detailPatch, 0.0, 1.0));
+             // Subtle lichen & granite weathering tint in lower mountain pass valleys (< 155 m)
+             float passMoss = smoothstep(0.08, 0.45, wRock) * (1.0 - smoothstep(115.0, 158.0, vElevSeaP)) * smoothstep(0.55, 0.88, detailPatch) * (1.0 - smoothstep(0.28, 0.52, slope));
+             rCol = mix(rCol, vec3(0.19, 0.26, 0.13), passMoss * 0.34);
+             // High-altitude alpine ridge frost on gentler ledges > 175 m
+             if (vElevSeaP > 175.0 && slope < 0.34) {
+               float alpineSnowT = smoothstep(175.0, 245.0, vElevSeaP) * (1.0 - smoothstep(0.18, 0.34, slope));
+               rCol = mix(rCol, vec3(0.88, 0.93, 0.99), alpineSnowT * 0.62);
+             }
              baseCol = mix(baseCol, rCol, clamp(wRock * 1.15, 0.0, 0.96));
            }
 
@@ -415,20 +474,66 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
              baseCol = mix(baseCol, bCol, wBeach * 0.82);
            }
 
+           // Single dominant NR lookup at close range (<58 m) for crisp relief & zero multi-layer ALU bloat on Intel UHD
+           bool computeCloseNR = (uFastTriplanar < 0.5) && (vCamDistP < 58.0);
+           vec3 nrOff = vec3(0.0);
+           float nrRough = 0.88;
+           if (computeCloseNR) {
+             float domLayer = 0.0;
+             float domScale = 0.08;
+             if (wRock > 0.42) {
+               domLayer = 5.0; domScale = 0.14;
+             } else if (wBeach > 0.38) {
+               domLayer = 6.0; domScale = 0.10;
+             } else if (wDes >= wFor && wDes >= wFrz && wDes >= wSea) {
+               domLayer = cliffT > 0.45 ? 2.0 : 1.0; domScale = cliffT > 0.45 ? 0.06 : 0.08;
+             } else if (wFrz >= wFor && wFrz >= wSea) {
+               domLayer = iceBlend > 0.45 ? 4.0 : 3.0; domScale = iceBlend > 0.45 ? 0.06 : 0.08;
+             } else if (wSea > wFor) {
+               domLayer = 7.0; domScale = 0.08;
+             }
+             sampleBiomeNR(domLayer, vTriPosP, triW, domScale, nrOff, nrRough);
+           }
+
+           // Tidal shoreline wetness band (-0.25m .. +1.35m) outside polar freeze
+           float shoreWet = (1.0 - smoothstep(0.15, 1.35, vElevSeaP)) * smoothstep(-1.4, -0.1, vElevSeaP) * (1.0 - clamp(vBiomeAP.z, 0.0, 1.0));
+           baseCol *= mix(1.0, 0.64, shoreWet * 0.85);
+
            float wetDark = mix(1.0, 0.78, uWetness * (1.0 - clamp(vBiomeAP.z, 0.0, 1.0) * 0.85));
            diffuseColor.rgb = baseCol * wetDark;`
         )
         .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+           if (computeCloseNR) {
+             vec3 tanOff = nrOff - nGeoW * dot(nrOff, nGeoW);
+             float nrFade = 1.0 - smoothstep(32.0, 58.0, vCamDistP);
+             vec3 pertW = normalize(nGeoW + tanOff * (0.62 * nrFade));
+             normal = normalize((viewMatrix * vec4(pertW, 0.0)).xyz);
+           }`
+        )
+        .replace(
+          '#include <lights_fragment_maps>',
+          '// Phase I1.1 perf: honor envMapIntensity = 0.0 on terrain to skip HalfFloat PMREM lookups across fullscreen pixels'
+        )
+        .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
-           roughnessFactor = mix(roughnessFactor, 0.16, clamp(vBiomeBP.w, 0.0, 1.0));
-           roughnessFactor = mix(roughnessFactor, 0.36, clamp(vBiomeBP.y, 0.0, 1.0) * 0.55);
-           roughnessFactor = mix(roughnessFactor, 0.22, uWetness * 0.72 * (1.0 - clamp(vBiomeAP.z, 0.0, 1.0) * 0.65));`
+           if (computeCloseNR) {
+             float nrFadeR = 1.0 - smoothstep(32.0, 58.0, vCamDistP);
+             roughnessFactor = mix(roughnessFactor, clamp(nrRough, 0.32, 0.98), 0.72 * nrFadeR);
+           }
+           roughnessFactor = mix(roughnessFactor, 0.18, clamp(vBiomeBP.w, 0.0, 1.0));
+           roughnessFactor = mix(roughnessFactor, 0.68, clamp(vBiomeBP.y, 0.0, 1.0) * 0.65);
+           // Natural damp sand/soil grain (0.46-0.66) eliminates mirror-white sun streak on flat oasis banks
+           float wetGranularR = clamp(mix(0.46, 0.66, clamp(detailPatch, 0.0, 1.0)) + (nrRough - 0.5) * 0.22, 0.40, 0.74);
+           roughnessFactor = mix(roughnessFactor, wetGranularR, shoreWet * 0.88);
+           roughnessFactor = mix(roughnessFactor, 0.42, uWetness * 0.60 * (1.0 - clamp(vBiomeAP.z, 0.0, 1.0) * 0.65));`
         );
     };
 
     return mat;
-  }, [textures]);
+  }, [textures, biomeNrArray]);
 
   const prof = PLANET_QUALITY_PROFILES[quality];
 
@@ -443,7 +548,11 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
         t.needsUpdate = true;
       }
     });
-  }, [textures, prof.anisotropy]);
+    if (biomeNrArray.anisotropy !== prof.anisotropy) {
+      biomeNrArray.anisotropy = prof.anisotropy;
+      biomeNrArray.needsUpdate = true;
+    }
+  }, [textures, biomeNrArray, prof.anisotropy]);
 
   const tileCacheRef = useRef<Map<string, BuiltTerrainTile>>(new Map());
   const builtSegRef = useRef<number>(prof.terrainSeg);
@@ -469,11 +578,12 @@ export const PlanetTerrainMesh: React.FC<Props> = ({
     const cache = tileCacheRef.current;
     return () => {
       Object.values(textures).forEach((t) => t.dispose());
+      disposeTerrainNrArrayTexture(biomeNrArray);
       cache.forEach((t) => t.geometry.dispose());
       cache.clear();
       material.dispose();
     };
-  }, [textures, material]);
+  }, [textures, biomeNrArray, material]);
 
   useFrame((_, rawDelta) => {
     wetnessUniform.value = orbitGlobe ? 0 : envSnapshotRef.current.wetness;

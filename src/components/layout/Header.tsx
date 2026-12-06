@@ -23,8 +23,8 @@ export const Header: React.FC = () => {
 
   return (
     <header className="sticky top-0 z-40 backdrop-blur-xl bg-obsidian/80 border-b border-cyan-electric/15">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-        <Link to="/" className="flex items-center gap-3 shrink-0 group">
+      <div className="w-full px-4 sm:px-6 2xl:px-8 h-16 flex items-center justify-between gap-3 xl:gap-4">
+        <Link to="/" className="flex items-center gap-3 shrink-0 group xl:mr-6 2xl:mr-10">
           <img
             src="/assets/brand/nylarion-emblem.png"
             alt="Nylarion Studios emblem"
@@ -40,13 +40,16 @@ export const Header: React.FC = () => {
           </div>
         </Link>
 
-        <nav aria-label="Primary navigation" className="hidden lg:flex items-center gap-1">
+        <nav
+          aria-label="Primary navigation"
+          className="hidden xl:flex flex-1 items-center justify-center gap-0.5 2xl:gap-1 min-w-0"
+        >
           {PRIMARY_LINKS.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
               className={({ isActive }) =>
-                `px-2.5 py-1.5 rounded-md font-sub text-xs font-semibold tracking-[0.12em] uppercase transition ${
+                `px-1.5 2xl:px-2.5 py-1.5 rounded-md font-sub text-[11px] 2xl:text-xs font-semibold tracking-[0.07em] 2xl:tracking-[0.12em] uppercase whitespace-nowrap transition ${
                   isActive
                     ? 'text-cyan-mist bg-cyan-electric/10 border border-cyan-electric/30'
                     : 'text-slate-300 hover:text-white hover:bg-white/5'
@@ -58,14 +61,14 @@ export const Header: React.FC = () => {
           ))}
         </nav>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <StudioControls />
           <button
             type="button"
             onClick={() => askStudioGuide()}
-            className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-gradient-to-r from-sapphire via-sapphire-glow to-cyan-600 text-white font-sub text-xs font-bold tracking-[0.14em] uppercase border border-cyan-electric/40 shadow-cyan hover:brightness-110 transition"
+            className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3 2xl:px-3.5 rounded-lg bg-gradient-to-r from-sapphire via-sapphire-glow to-cyan-600 text-white font-sub text-xs font-bold tracking-[0.12em] uppercase border border-cyan-electric/40 shadow-cyan whitespace-nowrap shrink-0 hover:brightness-110 transition"
           >
-            <Sparkles className="w-3.5 h-3.5 text-gold-bright" />
+            <Sparkles className="w-3.5 h-3.5 text-gold-bright shrink-0" />
             Nylarion AI
           </button>
 
@@ -74,7 +77,7 @@ export const Header: React.FC = () => {
             onClick={() => setMobileOpen((v) => !v)}
             aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
             aria-expanded={mobileOpen}
-            className="lg:hidden h-9 w-9 rounded-lg border border-cyan-electric/30 bg-midnight flex items-center justify-center text-cyan-mist"
+            className="xl:hidden h-9 w-9 rounded-lg border border-cyan-electric/30 bg-midnight flex items-center justify-center text-cyan-mist shrink-0"
           >
             {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
@@ -82,7 +85,7 @@ export const Header: React.FC = () => {
       </div>
 
       {mobileOpen && (
-        <div className="lg:hidden border-t border-cyan-electric/15 bg-midnight/95 backdrop-blur-xl px-4 py-5 space-y-2">
+        <div className="xl:hidden border-t border-cyan-electric/15 bg-midnight/95 backdrop-blur-xl px-4 py-5 space-y-2">
           <div className="grid grid-cols-2 gap-2">
             {PRIMARY_LINKS.map((item) => (
               <NavLink

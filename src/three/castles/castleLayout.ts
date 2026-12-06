@@ -49,7 +49,9 @@ export type OpenWorldAssetKey =
   | 'ancient_root_arch'
   | 'ancient_giant_root'
   | 'woodland_shrub_03'
-  | 'woodland_shrub_04';
+  | 'woodland_shrub_04'
+  | 'royal_artisan_cottage'
+  | 'royal_artisan_cottage_lod1';
 
 export const OPEN_WORLD_ASSET_PATHS: Record<OpenWorldAssetKey, string> = {
   fort_tower_round: '/models/castles/fort_tower_round.glb',
@@ -82,6 +84,8 @@ export const OPEN_WORLD_ASSET_PATHS: Record<OpenWorldAssetKey, string> = {
   ancient_giant_root: '/models/open-world/ancient_giant_root.glb',
   woodland_shrub_03: '/models/open-world/woodland_shrub_03.glb',
   woodland_shrub_04: '/models/open-world/woodland_shrub_04.glb',
+  royal_artisan_cottage: '/models/castles/royal_artisan_cottage.glb',
+  royal_artisan_cottage_lod1: '/models/castles/royal_artisan_cottage_lod1.glb',
 };
 
 // Sunspire Royal Luxury Castle elevated East Highland Terrace (continuous causeway at Z = -46)
@@ -284,6 +288,8 @@ export function generateOpenWorldLayout(quality: GraphicsQuality): OpenWorldLayo
     ancient_giant_root: [],
     woodland_shrub_03: [],
     woodland_shrub_04: [],
+    royal_artisan_cottage: [],
+    royal_artisan_cottage_lod1: [],
   };
 
   const rc = ROYAL_CASTLE_CENTER;

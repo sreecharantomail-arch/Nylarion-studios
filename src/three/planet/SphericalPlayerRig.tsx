@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createConfiguredGltfLoader } from '../gltfLoader';
 import type { ExploreControlInput } from '../RiggedWhiteHorse';
 import type { HoofSurfaceType } from '../AudioEngine';
 import {
@@ -142,7 +142,7 @@ export const SphericalPlayerRig: React.FC<Props> = ({
   useEffect(() => {
     if (!startLoading) return;
     let mountedFlag = true;
-    const loader = new GLTFLoader();
+    const loader = createConfiguredGltfLoader();
     loader
       .loadAsync(EXPLORER_CHARACTER_URL)
       .then((gltf) => {
@@ -157,13 +157,18 @@ export const SphericalPlayerRig: React.FC<Props> = ({
             if (mat && mat.isMeshStandardMaterial) {
               const cloned = mat.clone();
               const nm = (cloned.name || '').toLowerCase();
-              if (nm.includes('armor')) {
-                cloned.color.set('#283c5c'); // Royal explorer coat palette
-                cloned.roughness = 0.62;
-                cloned.metalness = 0.25;
+              if (cloned.map) {
+                // Preserve bespoke Chevalier PBR textures (steel, sapphire quilted velvet, leather, chainmail)
+                cloned.envMapIntensity = 1.28;
+                cloned.normalScale?.set(1.08, 1.08);
+              } else if (nm.includes('armor')) {
+                cloned.color.set('#375178'); // Royal explorer metallic cuirass & helm
+                cloned.roughness = 0.28;
+                cloned.metalness = 0.66;
               } else if (nm.includes('boot')) {
                 cloned.color.set('#3b281a');
-                cloned.roughness = 0.78;
+                cloned.roughness = 0.62;
+                cloned.metalness = 0.08;
               }
               cloned.needsUpdate = true;
               mesh.material = cloned;

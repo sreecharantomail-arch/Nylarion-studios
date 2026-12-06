@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { api } from '../services/api';
 import type {
   AnnouncementItem,
@@ -8,6 +8,8 @@ import type {
   HealthResponse,
   StudioSection,
 } from '../types/studio';
+
+export type GaitPanelMode = 'realm' | 'planet';
 
 interface StudioContextValue {
   projects: GameProject[];
@@ -21,6 +23,12 @@ interface StudioContextValue {
   reducedMotion: boolean;
   activeChapter: ChapterId;
   setActiveChapter: (c: ChapterId) => void;
+  gaitMixerAvailable: boolean;
+  gaitMixerMode: GaitPanelMode;
+  gaitMixerOpen: boolean;
+  setGaitMixerOpen: (open: boolean) => void;
+  toggleGaitMixer: () => void;
+  registerGaitMixer: (mode?: GaitPanelMode) => () => void;
   guideOpen: boolean;
   setGuideOpen: (open: boolean) => void;
   guidePromptSeed: string;
@@ -53,6 +61,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [quality, setQualityState] = useState<GraphicsQuality>(detectInitialQuality);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [activeChapter, setActiveChapter] = useState<ChapterId>(1);
+  const [gaitMixerAvailable, setGaitMixerAvailable] = useState(false);
+  const [gaitMixerMode, setGaitMixerMode] = useState<GaitPanelMode>('realm');
+  const [gaitMixerOpen, setGaitMixerOpen] = useState(false);
+  const gaitMixerMountCountRef = useRef(0);
   const [guideOpen, setGuideOpen] = useState(false);
   const [guidePromptSeed, setGuidePromptSeed] = useState('');
 
@@ -98,6 +110,30 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, []);
 
+  const registerGaitMixer = useCallback((mode: GaitPanelMode = 'realm') => {
+    gaitMixerMountCountRef.current += 1;
+    setGaitMixerAvailable(true);
+    setGaitMixerMode(mode);
+    setGaitMixerOpen(false);
+    return () => {
+      gaitMixerMountCountRef.current = Math.max(0, gaitMixerMountCountRef.current - 1);
+      if (gaitMixerMountCountRef.current === 0) {
+        setGaitMixerAvailable(false);
+        setGaitMixerOpen(false);
+      }
+    };
+  }, []);
+
+  const toggleGaitMixer = useCallback(() => {
+    setGaitMixerOpen((prev) => {
+      const next = !prev;
+      if (next && typeof window !== 'undefined' && window.scrollY > 180) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      return next;
+    });
+  }, []);
+
   const askStudioGuide = useCallback((prompt = '') => {
     setGuidePromptSeed(prompt);
     setGuideOpen(true);
@@ -117,6 +153,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         reducedMotion,
         activeChapter,
         setActiveChapter,
+        gaitMixerAvailable,
+        gaitMixerMode,
+        gaitMixerOpen,
+        setGaitMixerOpen,
+        toggleGaitMixer,
+        registerGaitMixer,
         guideOpen,
         setGuideOpen,
         guidePromptSeed,

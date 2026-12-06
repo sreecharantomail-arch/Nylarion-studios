@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createConfiguredGltfLoader, runStaggeredQueue, yieldToNextFrame } from '../gltfLoader';
 import type { GraphicsQuality } from '../../types/studio';
 import { computeSphericalBasis, type PlanetEnvironmentSnapshot } from './planetEnvironment';
 import {
@@ -38,6 +38,7 @@ const PRIORITY_GROUPS: Record<PlanetRegionId, PlanetAssetKey[]> = {
     'forest_jacaranda',
     'forest_fern',
     'forest_shrub',
+    'grass_emerald',
     'ancient_fort_gate',
     'ancient_fort_wall',
     'ancient_ruin_01',
@@ -52,12 +53,15 @@ const PRIORITY_GROUPS: Record<PlanetRegionId, PlanetAssetKey[]> = {
     'desert_boulder',
     'desert_scrub_bush',
     'desert_dry_bush',
+    'grass_desert_steppe',
+    'grass_oasis_reed',
     'oasis_palm',
     'oasis_fern',
   ],
   'frozen-glacier': [
     'frozen_snow_pine',
     'frozen_glacier_spire',
+    'grass_frost_tundra',
     'mountain_crag',
     'mountain_boulder',
   ],
@@ -69,6 +73,7 @@ const PRIORITY_GROUPS: Record<PlanetRegionId, PlanetAssetKey[]> = {
     'coastal_reef_rock',
     'coastal_coral_cluster',
     'coastal_shell',
+    'grass_coastal_marram',
     'coastal_cliff',
     'coastal_cliff_arch',
     'oasis_fern',
@@ -79,6 +84,7 @@ const PRIORITY_GROUPS: Record<PlanetRegionId, PlanetAssetKey[]> = {
     'mountain_root_arch',
     'mountain_crag',
     'mountain_boulder',
+    'grass_alpine',
     'forest_pine',
   ],
 };
@@ -96,6 +102,21 @@ const DETAIL_KEYS = new Set<PlanetAssetKey>([
   'coastal_reef_rock',
   'desert_boulder',
   'mountain_boulder',
+  'grass_emerald',
+  'grass_desert_steppe',
+  'grass_oasis_reed',
+  'grass_frost_tundra',
+  'grass_coastal_marram',
+  'grass_alpine',
+]);
+
+const GRASS_KEYS = new Set<PlanetAssetKey>([
+  'grass_emerald',
+  'grass_desert_steppe',
+  'grass_oasis_reed',
+  'grass_frost_tundra',
+  'grass_coastal_marram',
+  'grass_alpine',
 ]);
 
 const ORBIT_MACRO_KEYS = new Set<PlanetAssetKey>([
@@ -111,11 +132,36 @@ const ORBIT_MACRO_KEYS = new Set<PlanetAssetKey>([
 ]);
 
 const MAX_STREAM_INSTANCES_PER_KEY = 360;
+const MAX_DETAIL_GRASS_INSTANCES = 860;
+const MAX_SHADOW_STREAM_INSTANCES = 160;
+const STREAM_SHADOW_RADIUS_SQ = 58 * 58;
 const _camFwdVec = new THREE.Vector3();
 const _toPropVec = new THREE.Vector3();
 const _windEast = new THREE.Vector3();
 const _windNorth = new THREE.Vector3();
 const _windUp = new THREE.Vector3();
+
+const LOD1_TREE_URLS: Partial<Record<PlanetAssetKey, string>> = {
+  forest_pine: '/models/forest/pine_hero_01_lod1.glb',
+  forest_fir: '/models/forest/fir_hero_01_lod1.glb',
+  forest_jacaranda: '/models/forest/jacaranda_tree_lod1.glb',
+  frozen_snow_pine: '/models/planet/snow_pine_tree_lod1.glb',
+  coastal_island_tree: '/models/planet/coastal_island_tree_lod1.glb',
+};
+
+const ROCK_WEATHERING_KEYS = new Set<PlanetAssetKey>([
+  'mountain_massif',
+  'mountain_cavern_cliff',
+  'mountain_crag',
+  'mountain_boulder',
+  'mountain_root_arch',
+  'desert_cliff',
+  'desert_boulder',
+  'coastal_cliff',
+  'coastal_cliff_arch',
+  'coastal_reef_shelf',
+  'coastal_reef_rock',
+]);
 
 const SHARED_PROP_WIND = {
   uWindTime: { value: 0 },
@@ -123,6 +169,9 @@ const SHARED_PROP_WIND = {
   uWindDir: { value: new THREE.Vector3(0.85, 0.0, 0.52) },
   uRiderUp: { value: new THREE.Vector3(0, 1, 0) },
   uRiderSpeed: { value: 0 },
+  uDetailFadeStart: { value: 78.0 },
+  uDetailFadeEnd: { value: 115.0 },
+  uRenderOrigin: { value: new THREE.Vector3(0, 0, 0) },
 };
 
 const FOLIAGE_ASSET_KEYS = new Set<PlanetAssetKey>([
@@ -138,6 +187,12 @@ const FOLIAGE_ASSET_KEYS = new Set<PlanetAssetKey>([
   'oasis_fern',
   'frozen_snow_pine',
   'coastal_island_tree',
+  'grass_emerald',
+  'grass_desert_steppe',
+  'grass_oasis_reed',
+  'grass_frost_tundra',
+  'grass_coastal_marram',
+  'grass_alpine',
 ]);
 
 function tunePlanetPropMaterial(mat: THREE.Material, assetKey: PlanetAssetKey): void {
@@ -159,11 +214,19 @@ function tunePlanetPropMaterial(mat: THREE.Material, assetKey: PlanetAssetKey): 
     Boolean(std.alphaMap);
 
   if (isFoliageMat) {
-    std.alphaTest = Math.max(std.alphaTest || 0, 0.28);
+    const isGrass = GRASS_KEYS.has(assetKey);
+    const isPalmFrond = nm.includes('frond') || assetKey === 'oasis_palm';
+    std.alphaTest = isPalmFrond ? 0.14 : isGrass ? 0.30 : Math.max(std.alphaTest || 0, 0.28);
     std.transparent = false;
     std.side = THREE.DoubleSide;
     std.roughness = Math.max(std.roughness ?? 0.85, 0.84);
     std.metalness = 0.0;
+    if (isGrass && std.map) {
+      // Prevent vertical UV seam wrap (v=1 sampling y=0 opaque base row) on grass cards
+      std.map.wrapS = THREE.ClampToEdgeWrapping;
+      std.map.wrapT = THREE.ClampToEdgeWrapping;
+      std.map.needsUpdate = true;
+    }
   } else if (assetKey === 'frozen_glacier_spire') {
     std.roughness = 0.24;
     std.metalness = 0.08;
@@ -175,15 +238,134 @@ function tunePlanetPropMaterial(mat: THREE.Material, assetKey: PlanetAssetKey): 
     std.roughness = Math.max(std.roughness ?? 0.82, 0.72);
   }
 
+  const isRockProp = ROCK_WEATHERING_KEYS.has(assetKey);
+  const isMossBiomeRock = isRockProp && assetKey !== 'desert_cliff' && assetKey !== 'desert_boulder';
+
+  if (isRockProp && !isFoliageMat && std.userData?.rockHooked !== true) {
+    std.userData = { ...(std.userData || {}), rockHooked: true };
+    std.roughness = Math.max(std.roughness ?? 0.90, 0.88);
+    std.metalness = 0.0;
+    std.envMapIntensity = 0.06;
+    std.customProgramCacheKey = () =>
+      isMossBiomeRock ? 'nylarion-planet-rock-moss-snow-v2' : 'nylarion-planet-rock-arid-v2';
+    std.onBeforeCompile = (shader) => {
+      shader.uniforms.uRenderOrigin = SHARED_PROP_WIND.uRenderOrigin;
+      shader.uniforms.uMossEnabled = { value: isMossBiomeRock ? 1.0 : 0.0 };
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           uniform vec3 uRenderOrigin;
+           varying float vRockLocalH;
+           varying float vRockUpness;
+           varying float vRockElevM;
+           varying vec3 vRockPos;`
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+           vRockLocalH = position.y;
+           vec4 rockW = vec4(transformed, 1.0);
+           vec3 rockUpAxis = vec3(0.0, 1.0, 0.0);
+           vec3 rockN = objectNormal;
+           #ifdef USE_INSTANCING
+             rockW = instanceMatrix * rockW;
+             rockUpAxis = normalize(vec3(instanceMatrix[1].xyz));
+             rockN = normalize(mat3(instanceMatrix) * objectNormal);
+           #endif
+           vRockUpness = clamp(dot(rockN, rockUpAxis), 0.0, 1.0);
+           vRockElevM = length(uRenderOrigin + rockW.xyz) - 10000.0;
+           vRockPos = rockW.xyz;`
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           uniform float uMossEnabled;
+           varying float vRockLocalH;
+           varying float vRockUpness;
+           varying float vRockElevM;
+           varying vec3 vRockPos;
+           float rockHash3(vec3 p) {
+             return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453123);
+           }
+           float rockSmooth3(vec3 p) {
+             vec3 i = floor(p);
+             vec3 f = fract(p);
+             vec3 u = f * f * (3.0 - 2.0 * f);
+             return mix(
+               mix(
+                 mix(rockHash3(i + vec3(0.0, 0.0, 0.0)), rockHash3(i + vec3(1.0, 0.0, 0.0)), u.x),
+                 mix(rockHash3(i + vec3(0.0, 1.0, 0.0)), rockHash3(i + vec3(1.0, 1.0, 0.0)), u.x),
+                 u.y
+               ),
+               mix(
+                 mix(rockHash3(i + vec3(0.0, 0.0, 1.0)), rockHash3(i + vec3(1.0, 0.0, 1.0)), u.x),
+                 mix(rockHash3(i + vec3(0.0, 1.0, 1.0)), rockHash3(i + vec3(1.0, 1.0, 1.0)), u.x),
+                 u.y
+               ),
+               u.z
+             );
+           }
+           float rockFbm3(vec3 p) {
+             return rockSmooth3(p * 0.65) * 0.58 + rockSmooth3(p * 1.75) * 0.28 + rockSmooth3(p * 4.2) * 0.14;
+           }`
+        )
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+           float rGrain = rockFbm3(vRockPos);
+           float rFineDetail = rockSmooth3(vRockPos * 6.5);
+           // Natural mineral grain & crevice patina prevents texture stretch at terrain intersections
+           diffuseColor.rgb *= mix(0.84, 1.12, rFineDetail);
+           float mossMask = uMossEnabled * smoothstep(0.46, 0.86, vRockUpness + (rGrain - 0.5) * 0.18) * (1.0 - smoothstep(125.0, 170.0, vRockElevM)) * smoothstep(2.5, 7.0, vRockElevM) * smoothstep(0.32, 0.72, rGrain);
+           float snowMask = smoothstep(168.0, 236.0, vRockElevM) * smoothstep(0.38, 0.80, vRockUpness + (rGrain - 0.5) * 0.15) * smoothstep(0.28, 0.70, rGrain + 0.10);
+           vec3 mossCol = mix(vec3(0.15, 0.22, 0.10), vec3(0.24, 0.30, 0.13), rFineDetail);
+           diffuseColor.rgb = mix(diffuseColor.rgb, mossCol, mossMask * 0.58);
+           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.89, 0.93, 0.97), snowMask * 0.78);`
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+           float rGrainR = rockFbm3(vRockPos);
+           float mossRoughM = uMossEnabled * smoothstep(0.46, 0.86, vRockUpness + (rGrainR - 0.5) * 0.18) * (1.0 - smoothstep(125.0, 170.0, vRockElevM)) * smoothstep(2.5, 7.0, vRockElevM) * smoothstep(0.32, 0.72, rGrainR);
+           float snowRoughM = smoothstep(168.0, 236.0, vRockElevM) * smoothstep(0.38, 0.80, vRockUpness + (rGrainR - 0.5) * 0.15) * smoothstep(0.28, 0.70, rGrainR + 0.10);
+           // Clamp dry stone & moss above matte dielectric threshold so weathered boulders never show plastic glare
+           roughnessFactor = clamp(max(roughnessFactor, 0.79) + (rGrainR - 0.5) * 0.10 + mossRoughM * 0.08, 0.76, 0.96);
+           roughnessFactor = mix(roughnessFactor, 0.54, snowRoughM * 0.70);`
+        )
+        .replace(
+          '#include <lights_fragment_maps>',
+          '// Phase F perf: instanced cliffs/boulders skip HalfFloat PMREM cubeUV fetches'
+        )
+        .replace(
+          '#include <lights_fragment_end>',
+          `#include <lights_fragment_end>
+           float rockBaseAo = mix(0.60, 1.0, smoothstep(-0.35, 1.9, vRockLocalH));
+           reflectedLight.directDiffuse *= rockBaseAo;
+           reflectedLight.indirectDiffuse *= rockBaseAo;`
+        );
+    };
+  }
+
   if ((isFoliageMat || FOLIAGE_ASSET_KEYS.has(assetKey)) && std.userData?.windHooked !== true) {
+    const isGrass = GRASS_KEYS.has(assetKey);
+    const isBark = !isFoliageMat && FOLIAGE_ASSET_KEYS.has(assetKey);
     std.userData = { ...(std.userData || {}), windHooked: true };
-    std.customProgramCacheKey = () => 'nylarion-planet-foliage-wind-v2';
+    std.customProgramCacheKey = () =>
+      isGrass
+        ? 'nylarion-planet-grass-wind-noenv-v4'
+        : isBark
+          ? 'nylarion-planet-bark-moss-noenv-v4'
+          : 'nylarion-planet-foliage-wind-noenv-v4';
     std.onBeforeCompile = (shader) => {
       shader.uniforms.uWindTime = SHARED_PROP_WIND.uWindTime;
       shader.uniforms.uWindStrength = SHARED_PROP_WIND.uWindStrength;
       shader.uniforms.uWindDir = SHARED_PROP_WIND.uWindDir;
       shader.uniforms.uRiderUp = SHARED_PROP_WIND.uRiderUp;
       shader.uniforms.uRiderSpeed = SHARED_PROP_WIND.uRiderSpeed;
+      shader.uniforms.uDetailFadeStart = SHARED_PROP_WIND.uDetailFadeStart;
+      shader.uniforms.uDetailFadeEnd = SHARED_PROP_WIND.uDetailFadeEnd;
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
@@ -193,6 +375,8 @@ function tunePlanetPropMaterial(mat: THREE.Material, assetKey: PlanetAssetKey): 
            uniform vec3 uWindDir;
            uniform vec3 uRiderUp;
            uniform float uRiderSpeed;
+           uniform float uDetailFadeStart;
+           uniform float uDetailFadeEnd;
            varying float vWindH;`
         )
         .replace(
@@ -209,14 +393,23 @@ function tunePlanetPropMaterial(mat: THREE.Material, assetKey: PlanetAssetKey): 
            #ifdef USE_INSTANCING
              mvPosition = instanceMatrix * mvPosition;
            #endif
-           float windBend = smoothstep(0.12, 2.4, vWindH);
+           ${
+             isGrass
+               ? `float camDistG = length(cameraPosition - mvPosition.xyz);
+                  float fadeScale = 1.0 - smoothstep(uDetailFadeStart, uDetailFadeEnd, camDistG);
+                  mvPosition.xyz = mix(vec3(instanceMatrix[3].xyz), mvPosition.xyz, clamp(fadeScale, 0.0, 1.0));
+                  float windBend = smoothstep(0.04, 0.72, vWindH);`
+               : isBark
+                 ? `float windBend = smoothstep(1.8, 12.0, vWindH) * 0.22;`
+                 : `float windBend = smoothstep(0.12, 2.4, vWindH);`
+           }
            float windPhase = uWindTime * (1.7 + uWindStrength * 2.5) + dot(mvPosition.xyz, uWindDir) * 0.36;
            float swayWave = sin(windPhase) * 0.68 + sin(windPhase * 2.17 + 1.1) * 0.32;
-           mvPosition.xyz += uWindDir * (swayWave * uWindStrength * windBend * 0.16);
+           mvPosition.xyz += uWindDir * (swayWave * uWindStrength * windBend * ${isGrass ? '0.18' : '0.16'});
 
            // Foliage & shrub touch bending away from the passing horse in spherical tangent plane
            float dRider = length(mvPosition.xyz);
-           float touchMask = (1.0 - smoothstep(0.45, 3.6, dRider)) * smoothstep(0.05, 1.4, vWindH);
+           float touchMask = (1.0 - smoothstep(0.45, 3.6, dRider)) * smoothstep(0.05, 1.4, vWindH) * ${isBark ? '0.0' : '1.0'};
            if (touchMask > 0.002) {
              vec3 tangentOut = mvPosition.xyz - uRiderUp * dot(mvPosition.xyz, uRiderUp);
              float tLen = length(tangentOut);
@@ -227,6 +420,31 @@ function tunePlanetPropMaterial(mat: THREE.Material, assetKey: PlanetAssetKey): 
 
            mvPosition = modelViewMatrix * mvPosition;
            gl_Position = projectionMatrix * mvPosition;`
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           varying float vWindH;`
+        )
+        .replace(
+          '#include <lights_fragment_maps>',
+          '// Phase I1.1/B perf: dense DoubleSide foliage & bark skip HalfFloat PMREM cubeUV fetches'
+        )
+        .replace(
+          '#include <lights_fragment_end>',
+          isBark
+            ? `#include <lights_fragment_end>
+               // Forest bark root-collar moss & soil-contact AO
+               float barkAo = mix(0.56, 1.0, smoothstep(0.0, 1.45, vWindH));
+               float barkMoss = (1.0 - smoothstep(0.15, 1.7, vWindH)) * 0.24;
+               reflectedLight.directDiffuse = mix(reflectedLight.directDiffuse, vec3(0.06, 0.11, 0.04) * reflectedLight.directDiffuse, barkMoss) * barkAo;
+               reflectedLight.indirectDiffuse *= barkAo;`
+            : `#include <lights_fragment_end>
+               // Subtle ground-contact AO darkening at root base + sunlit leaf transmittance
+               float rootAo = ${isGrass ? 'mix(0.54, 1.04, smoothstep(0.0, 0.42, vWindH))' : '1.0'};
+               reflectedLight.directDiffuse *= rootAo;
+               reflectedLight.indirectDiffuse = reflectedLight.indirectDiffuse * rootAo + diffuseColor.rgb * ${isGrass ? '0.06' : '0.07'};`
         );
     };
   }
@@ -302,7 +520,10 @@ const MacroInstancedGroup: React.FC<{
         lastOrbitRef.current = true;
         for (let pi = 0; pi < prims.length; pi++) {
           const m = meshRefs.current[pi];
-          if (m && m.count !== 0) m.count = 0;
+          if (m) {
+            if (m.count !== 0) m.count = 0;
+            m.visible = false;
+          }
         }
       }
       return;
@@ -344,7 +565,8 @@ const MacroInstancedGroup: React.FC<{
       const m = meshRefs.current[pi];
       if (m) {
         m.count = visibleCount;
-        m.instanceMatrix.needsUpdate = true;
+        m.visible = visibleCount > 0;
+        if (visibleCount > 0) m.instanceMatrix.needsUpdate = true;
       }
     }
   });
@@ -361,6 +583,7 @@ const MacroInstancedGroup: React.FC<{
             meshRefs.current[idx] = el;
           }}
           args={[prim.geometry, prim.material, prepared.length]}
+          visible={false}
           castShadow={prof.macroCastShadow && !orbitGlobe && !DETAIL_KEYS.has(assetKey)}
           receiveShadow={quality !== 'low' && !orbitGlobe}
           frustumCulled={false}
@@ -404,6 +627,7 @@ const BatchedStreamingAssetGroup: React.FC<{
   camWorld64Ref: React.MutableRefObject<THREE.Vector3>;
 }> = ({ assetKey, prims, activeCells, quality, renderOriginRef, camWorld64Ref }) => {
   const meshRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const shadowMeshRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
   const tmpMat = useMemo(() => new THREE.Matrix4(), []);
   const tmpPos = useMemo(() => new THREE.Vector3(), []);
   const lastOriginRef = useRef(new THREE.Vector3(Infinity, Infinity, Infinity));
@@ -411,6 +635,8 @@ const BatchedStreamingAssetGroup: React.FC<{
   const lastCellsRef = useRef<BuiltPropCell[] | null>(null);
   const lastQualityRef = useRef<GraphicsQuality>(quality);
   const prof = PLANET_QUALITY_PROFILES[quality];
+  const castShadow = prof.streamCastShadow && !DETAIL_KEYS.has(assetKey);
+  const receiveShadow = quality !== 'low';
 
   useFrame(({ camera }) => {
     if (activeCells.length === 0) {
@@ -418,7 +644,15 @@ const BatchedStreamingAssetGroup: React.FC<{
         lastCellsRef.current = activeCells;
         for (let pi = 0; pi < prims.length; pi++) {
           const m = meshRefs.current[pi];
-          if (m && m.count !== 0) m.count = 0;
+          if (m) {
+            if (m.count !== 0) m.count = 0;
+            m.visible = false;
+          }
+          const sm = shadowMeshRefs.current[pi];
+          if (sm) {
+            if (sm.count !== 0) sm.count = 0;
+            sm.visible = false;
+          }
         }
       }
       return;
@@ -443,15 +677,21 @@ const BatchedStreamingAssetGroup: React.FC<{
     lastCamDirRef.current.copy(_camFwdVec);
 
     const isDetail = DETAIL_KEYS.has(assetKey);
-    const maxDist = isDetail ? prof.detailRadius : prof.streamRadius;
+    const isGrass = GRASS_KEYS.has(assetKey);
+    const maxCap = isGrass ? MAX_DETAIL_GRASS_INSTANCES : MAX_STREAM_INSTANCES_PER_KEY;
+    const maxDist = isGrass ? Math.min(prof.detailRadius, 86) : (isDetail ? prof.detailRadius : prof.streamRadius);
     const maxDistSq = maxDist * maxDist;
 
     let visibleCount = 0;
+    let shadowCount = 0;
 
-    for (let ci = 0; ci < activeCells.length && visibleCount < MAX_STREAM_INSTANCES_PER_KEY; ci++) {
+    for (let ci = 0; ci < activeCells.length; ci++) {
       const items = activeCells[ci].byKey[assetKey];
       if (!items) continue;
-      for (let i = 0; i < items.length && visibleCount < MAX_STREAM_INSTANCES_PER_KEY; i++) {
+      for (let i = 0; i < items.length; i++) {
+        if (visibleCount >= maxCap && (!castShadow || shadowCount >= MAX_SHADOW_STREAM_INSTANCES)) {
+          break;
+        }
         const it = items[i];
         _toPropVec.set(
           it.worldPos64.x - cam64.x,
@@ -469,11 +709,21 @@ const BatchedStreamingAssetGroup: React.FC<{
           it.worldPos64.z - origin.z
         );
         tmpMat.compose(tmpPos, it.quat, it.scaleVec);
-        for (let pi = 0; pi < prims.length; pi++) {
-          const m = meshRefs.current[pi];
-          if (m) m.setMatrixAt(visibleCount, tmpMat);
+
+        // Route instances within the +-48 m shadow frustum to the shadow-casting batch on ULTRA
+        if (castShadow && dSq <= STREAM_SHADOW_RADIUS_SQ && shadowCount < MAX_SHADOW_STREAM_INSTANCES) {
+          for (let pi = 0; pi < prims.length; pi++) {
+            const sm = shadowMeshRefs.current[pi];
+            if (sm) sm.setMatrixAt(shadowCount, tmpMat);
+          }
+          shadowCount++;
+        } else if (visibleCount < maxCap) {
+          for (let pi = 0; pi < prims.length; pi++) {
+            const m = meshRefs.current[pi];
+            if (m) m.setMatrixAt(visibleCount, tmpMat);
+          }
+          visibleCount++;
         }
-        visibleCount++;
       }
     }
 
@@ -481,27 +731,46 @@ const BatchedStreamingAssetGroup: React.FC<{
       const m = meshRefs.current[pi];
       if (m) {
         m.count = visibleCount;
-        m.instanceMatrix.needsUpdate = true;
+        m.visible = visibleCount > 0;
+        if (visibleCount > 0) m.instanceMatrix.needsUpdate = true;
+      }
+      const sm = shadowMeshRefs.current[pi];
+      if (sm) {
+        const sCount = castShadow ? shadowCount : 0;
+        sm.count = sCount;
+        sm.visible = sCount > 0;
+        if (sCount > 0) sm.instanceMatrix.needsUpdate = true;
       }
     }
   });
 
-  const castShadow = prof.streamCastShadow && !DETAIL_KEYS.has(assetKey);
-  const receiveShadow = quality !== 'low';
-
   return (
     <group name={`BatchedStream_${assetKey}`}>
       {prims.map((prim, pi) => (
-        <instancedMesh
-          key={`${assetKey}_${pi}`}
-          ref={(el) => {
-            meshRefs.current[pi] = el;
-          }}
-          args={[prim.geometry, prim.material, MAX_STREAM_INSTANCES_PER_KEY]}
-          castShadow={castShadow}
-          receiveShadow={receiveShadow}
-          frustumCulled={false}
-        />
+        <React.Fragment key={`${assetKey}_${pi}`}>
+          <instancedMesh
+            ref={(el) => {
+              meshRefs.current[pi] = el;
+            }}
+            args={[prim.geometry, prim.material, GRASS_KEYS.has(assetKey) ? MAX_DETAIL_GRASS_INSTANCES : MAX_STREAM_INSTANCES_PER_KEY]}
+            visible={false}
+            castShadow={false}
+            receiveShadow={receiveShadow}
+            frustumCulled={false}
+          />
+          {castShadow && (
+            <instancedMesh
+              ref={(el) => {
+                shadowMeshRefs.current[pi] = el;
+              }}
+              args={[prim.geometry, prim.material, MAX_SHADOW_STREAM_INSTANCES]}
+              visible={false}
+              castShadow
+              receiveShadow={receiveShadow}
+              frustumCulled={false}
+            />
+          )}
+        </React.Fragment>
       ))}
     </group>
   );
@@ -551,53 +820,55 @@ export const PlanetPropInstances: React.FC<Props> = ({
     return { pri, rest };
   }, [activeRegion]);
 
+  const useLod1Trees = quality === 'low' || quality === 'medium';
+  const loadedLodModeRef = useRef<boolean | null>(null);
+
   // Smooth zero-hitch asset loader: burst active biome immediately, then trickle 1 background GLB per idle slice
   useEffect(() => {
     if (!startLoading) return;
-    let cancelled = false;
-    const loader = new GLTFLoader();
-
-    const loadBatch = async (keys: PlanetAssetKey[]) => {
-      const results = await Promise.all(
-        keys.map(async (key) => {
-          if (loadedRef.current[key] || loadingRef.current.has(key)) return null;
-          loadingRef.current.add(key);
-          try {
-            const gltf = await loader.loadAsync(PLANET_ASSET_PATHS[key]);
-            if (cancelled) return null;
-            const prims: LoadedPrim[] = [];
-            gltf.scene.updateMatrixWorld(true);
-            gltf.scene.traverse((obj) => {
-              const mesh = obj as THREE.Mesh;
-              if (!mesh.isMesh || !mesh.geometry) return;
-              const geo = mesh.geometry.clone();
-              if (!mesh.matrixWorld.equals(new THREE.Matrix4())) {
-                geo.applyMatrix4(mesh.matrixWorld);
-              }
-              const matList = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-              const m = matList[0];
-              if (m) {
-                tunePlanetPropMaterial(m, key);
-                prims.push({ geometry: geo, material: m });
-              }
-            });
-            return prims.length > 0 ? { key, prims } : null;
-          } catch (err) {
-            console.warn(`[Nylarion Planet] Failed loading ${key}:`, err);
-            return null;
-          } finally {
-            loadingRef.current.delete(key);
-          }
-        })
-      );
-      if (cancelled) return;
-      const updates: LoadedAssetMap = {};
-      for (const r of results) {
-        if (r) updates[r.key] = r.prims;
+    if (loadedLodModeRef.current !== null && loadedLodModeRef.current !== useLod1Trees) {
+      // Clear cached hero trees when quality tier switches between LOD1 (low/med) and LOD0 (high/ultra)
+      for (const k of Object.keys(LOD1_TREE_URLS) as PlanetAssetKey[]) {
+        delete loadedRef.current[k];
       }
-      if (Object.keys(updates).length > 0) {
-        loadedRef.current = { ...loadedRef.current, ...updates };
-        setAssets({ ...loadedRef.current });
+    }
+    loadedLodModeRef.current = useLod1Trees;
+    let cancelled = false;
+    const loader = createConfiguredGltfLoader();
+
+    const loadOne = async (key: PlanetAssetKey, syncState = true): Promise<boolean> => {
+      if (loadedRef.current[key] || loadingRef.current.has(key)) return false;
+      loadingRef.current.add(key);
+      try {
+        const url = (useLod1Trees && LOD1_TREE_URLS[key]) || PLANET_ASSET_PATHS[key];
+        const gltf = await loader.loadAsync(url);
+        if (cancelled) return false;
+        const prims: LoadedPrim[] = [];
+        gltf.scene.updateMatrixWorld(true);
+        const idMat = new THREE.Matrix4();
+        gltf.scene.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (!mesh.isMesh || !mesh.geometry) return;
+          const geo = mesh.geometry.clone();
+          if (!mesh.matrixWorld.equals(idMat)) {
+            geo.applyMatrix4(mesh.matrixWorld);
+          }
+          const matList = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          const m = matList[0];
+          if (m) {
+            tunePlanetPropMaterial(m, key);
+            prims.push({ geometry: geo, material: m });
+          }
+        });
+        if (prims.length === 0) return false;
+        loadedRef.current = { ...loadedRef.current, [key]: prims };
+        if (syncState && !cancelled) setAssets({ ...loadedRef.current });
+        return true;
+      } catch (err) {
+        console.warn(`[Nylarion Planet] Failed loading ${key}:`, err);
+        return false;
+      } finally {
+        loadingRef.current.delete(key);
       }
     };
 
@@ -614,27 +885,42 @@ export const PlanetPropInstances: React.FC<Props> = ({
       });
 
     (async () => {
-      const pendingPri = loadOrder.pri.filter((k) => !loadedRef.current[k]);
-      for (let i = 0; i < pendingPri.length; i += 2) {
-        if (cancelled) break;
-        await loadBatch(pendingPri.slice(i, i + 2));
-        await new Promise((r) => setTimeout(r, 35));
+      // Flush any assets already preloaded into loadedRef when region switches
+      const alreadyLoadedPri = loadOrder.pri.some((k) => Boolean(loadedRef.current[k]));
+      if (alreadyLoadedPri) {
+        setAssets({ ...loadedRef.current });
       }
+      const pendingPri = loadOrder.pri.filter((k) => !loadedRef.current[k]);
+      await runStaggeredQueue<PlanetAssetKey, PlanetAssetKey>({
+        items: pendingPri,
+        concurrency: quality === 'low' ? 1 : 2,
+        yieldMs: 18,
+        isAlive: () => !cancelled,
+        loadItem: async (key) => ((await loadOne(key, true)) ? key : null),
+        onResult: () => {},
+      });
       const pendingRest = loadOrder.rest.filter((k) => !loadedRef.current[k]);
-      await new Promise((r) => setTimeout(r, 1400));
+      if (pendingRest.length === 0 || cancelled) return;
+      await new Promise((r) => setTimeout(r, 2400));
+      let loadedAnyRest = false;
       for (let i = 0; i < pendingRest.length; i++) {
         if (cancelled) break;
-        await waitIdle(420);
+        await waitIdle(320);
         if (cancelled) break;
-        await loadBatch([pendingRest[i]]);
-        await new Promise((r) => setTimeout(r, 180));
+        await yieldToNextFrame(18);
+        if (cancelled) break;
+        const added = await loadOne(pendingRest[i], false);
+        if (added) loadedAnyRest = true;
+      }
+      if (!cancelled && loadedAnyRest) {
+        setAssets({ ...loadedRef.current });
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [loadOrder, startLoading]);
+  }, [loadOrder, startLoading, useLod1Trees, quality]);
 
   useEffect(() => {
     cellCacheRef.current.clear();
@@ -660,6 +946,10 @@ export const PlanetPropInstances: React.FC<Props> = ({
       SHARED_PROP_WIND.uWindTime.value += Math.min(rawDelta, 0.06);
     }
     SHARED_PROP_WIND.uWindStrength.value = orbitGlobe ? 0 : env.windStrength01;
+    const effectiveDetailFadeEnd = Math.min(prof.detailRadius, 86);
+    SHARED_PROP_WIND.uDetailFadeStart.value = effectiveDetailFadeEnd * 0.68;
+    SHARED_PROP_WIND.uDetailFadeEnd.value = effectiveDetailFadeEnd;
+    SHARED_PROP_WIND.uRenderOrigin.value.copy(renderOriginRef.current);
     if (!orbitGlobe) {
       computeSphericalBasis(horseDirRef.current, _windEast, _windNorth, _windUp);
       SHARED_PROP_WIND.uWindDir.value
