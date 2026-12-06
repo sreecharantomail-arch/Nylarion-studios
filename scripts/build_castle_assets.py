@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from export_forest_assets import RawMesh, compute_smooth_normals, decimate_mesh  # noqa: E402
 
-CACHE_DIR = pathlib.Path(r"C:\Users\Administrator\.gemini\antigravity\brain\4480a1ca-d040-4d9d-84e6-fa3b39b0eadd\scratch\ph_cache")
+CACHE_DIR = pathlib.Path(r"<scratch-dir>\ph_cache")
 CASTLE_MODEL_OUT = ROOT / "public" / "models" / "castles"
 CASTLE_MODEL_TEX = CASTLE_MODEL_OUT / "textures"
 CASTLE_MAT_TEX = ROOT / "public" / "assets" / "castles" / "textures"

@@ -37,7 +37,10 @@ export const env = {
     process.env.SQLITE_PATH || './server/data/nylarion.db'
   ),
   mongodbUri: (process.env.MONGODB_URI || '').trim(),
-  uploadsDir: path.join(ROOT_DIR, 'server/uploads'),
+  uploadsDir: path.resolve(
+    ROOT_DIR,
+    process.env.UPLOADS_DIR || './server/uploads'
+  ),
   distDir: path.join(ROOT_DIR, 'dist'),
 };
 

@@ -55,13 +55,13 @@ def inspect_mesh_details(zip_path, blend_name, is_zstd, target_meshes):
 
 if __name__ == "__main__":
     inspect_mesh_details(
-        r"C:\Users\Administrator\Downloads\pine_forest.zip",
+        r"<local-user-path>",
         "polyhaven_pine_fir_forest.blend",
         False,
         {"Plane.024", "modelShape.012", "Cylinder.061", "mesh.001"},
     )
     inspect_mesh_details(
-        r"C:\Users\Administrator\Downloads\verdant_trail.zip",
+        r"<local-user-path>",
         "verdant_trail.blend",
         True,
         {"Plane.021", "tree_small_02_DECIMATE.001", "jakaranda_01_remesh", "Circle.014"},

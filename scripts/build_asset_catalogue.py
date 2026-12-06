@@ -14,10 +14,10 @@ THUMBS_DIR = os.path.join(DOCS_DIR, "catalogue_thumbs")
 os.makedirs(THUMBS_DIR, exist_ok=True)
 
 ZIPS = {
-    "pine_forest": r"C:\Users\Administrator\Downloads\pine_forest.zip",
-    "verdant_trail": r"C:\Users\Administrator\Downloads\verdant_trail.zip",
-    "smugglers_cove": r"C:\Users\Administrator\Downloads\smugglers_cove_ue5.5.zip",
-    "namaqualand": r"C:\Users\Administrator\Downloads\namaqualand_ue5.zip",
+    "pine_forest": r"<local-user-path>",
+    "verdant_trail": r"<local-user-path>",
+    "smugglers_cove": r"<local-user-path>",
+    "namaqualand": r"<local-user-path>",
 }
 
 SELECTED_TEXTURE_GROUPS = {

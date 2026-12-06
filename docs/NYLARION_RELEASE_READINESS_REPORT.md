@@ -20,7 +20,7 @@ Inspected via `git status -u --porcelain` (total `481` pending working-tree entr
 - **Untracked / Generated Runtime Artifacts Outside Git:**
   - `dist/` (`261` files, `45.94 MB`) — properly git-ignored production bundle.
   - `server/data/nylarion.db*` (`nylarion.db`, `.db-shm`, `.db-wal`) and `server/uploads/*` — properly git-ignored local runtime data.
-  - **Git Hygiene Note:** `.agents/mcp_config.json` contains a local Windows path (`C:/AI-Studio/blender-mcp/src/mcp-server/dist/index.js`) and `127.0.0.1:9876` settings for local Blender MCP tooling. It is neither bundled into `dist/` nor served by Express, and should be excluded when staging a release commit.
+  - **Git Hygiene Note:** `.agents/mcp_config.json` contains a local Windows path (`<ai-studio-assets>/blender-mcp/src/mcp-server/dist/index.js`) and `127.0.0.1:9876` settings for local Blender MCP tooling. It is neither bundled into `dist/` nor served by Express, and should be excluded when staging a release commit.
 
 ---
 
@@ -54,8 +54,8 @@ All six verification commands were re-run directly on the final release candidat
 - Static source scan across `src/`, `server/`, and `index.html`:
   - **0** references to `C:\Users`, `C:/Users`, `file://`, `scratch/`, `antigravity/brain`, `.user_uploaded`, or temporary staging assets in runtime code or HTML.
   - `server/app.js` serves strictly from `dist/` (`env.distDir`), `/uploads/` (`env.uploadsDir`), and `/api/*`; neither `server/`, `.env`, repo root files, nor `.agents/` are exposed statically.
-  - `window.__NYLARION_PLANET_DEBUG__` and `window.__NYLARION_PLANET_ACTIONS__` in [PlanetScene.tsx](file:///C:/Users/Administrator/OneDrive/Desktop/nylrionstudios/src/three/planet/PlanetScene.tsx) are non-visual window hooks (read-only telemetry object + programmatic travel handler used by the World Atlas modal and automated test suites) — no developer overlay UI renders on screen.
-  - `server/config/env.js:23` falls back to `'http://localhost:5173,http://localhost:3000'` only when `CORS_ORIGIN` is unset; same-origin hosts and `*.onrender.com` (`nylarion*`) are handled explicitly in [security.js](file:///C:/Users/Administrator/OneDrive/Desktop/nylrionstudios/server/middleware/security.js#L43-L59).
+  - `window.__NYLARION_PLANET_DEBUG__` and `window.__NYLARION_PLANET_ACTIONS__` in [PlanetScene.tsx](file:///src/three/planet/PlanetScene.tsx) are non-visual window hooks (read-only telemetry object + programmatic travel handler used by the World Atlas modal and automated test suites) — no developer overlay UI renders on screen.
+  - `server/config/env.js:23` falls back to `'http://localhost:5173,http://localhost:3000'` only when `CORS_ORIGIN` is unset; same-origin hosts and `*.onrender.com` (`nylarion*`) are handled explicitly in [security.js](file:///server/middleware/security.js#L43-L59).
 
 ---
 
@@ -80,13 +80,13 @@ Executed a full 18-route Chromium D3D11 sweep (`rc_browser_audit.mjs`) covering 
   - `/planet` and `/universe` at `390×844` Portrait: `[data-testid="mobile-rotate-overlay"]` cleanly blocks gameplay (`planetPortraitBlocked: true`, `universePortraitBlocked: true`) and detaches within `< 5.0 s` upon rotation to `844×390` Landscape with `0` horizontal overflow (`planetLandscapeOverflow: false`, `universeLandscapeOverflow: false`).
 - **Observed Non-Blocking Warnings:**
   1. `3` `net::ERR_ABORTED` requests on external `https://fonts.gstatic.com/*.woff2` during the rapid 450 ms automated route-switching loop (caused cleanly by client cancellation upon navigation, not server errors or missing assets).
-  2. `12` WebGL warnings (`2` `glTexSubImage3DRobustANGLE: Offset overflows texture dimensions.` on desktop `/planet` from `DataArrayTexture` `1x1 -> sliceSize` upload in [loadTerrainNrArray.ts](file:///C:/Users/Administrator/OneDrive/Desktop/nylrionstudios/src/three/planet/loadTerrainNrArray.ts#L21-L55), and `10` `"Texture marked for update but no image data found"` warnings during async WebGL initialization on mobile). These do not generate console errors, break visuals, or fail tests.
+  2. `12` WebGL warnings (`2` `glTexSubImage3DRobustANGLE: Offset overflows texture dimensions.` on desktop `/planet` from `DataArrayTexture` `1x1 -> sliceSize` upload in [loadTerrainNrArray.ts](file:///src/three/planet/loadTerrainNrArray.ts#L21-L55), and `10` `"Texture marked for update but no image data found"` warnings during async WebGL initialization on mobile). These do not generate console errors, break visuals, or fail tests.
 
 ---
 
 ## 7. Environment Variables & Production Configuration Audit
 
-Reviewed [server.js](file:///C:/Users/Administrator/OneDrive/Desktop/nylrionstudios/server.js), [server/app.js](file:///C:/Users/Administrator/OneDrive/Desktop/nylrionstudios/server/app.js), [server/config/env.js](file:///C:/Users/Administrator/OneDrive/Desktop/nylrionstudios/server/config/env.js), [.env.example](file:///C:/Users/Administrator/OneDrive/Desktop/nylrionstudios/.env.example), [.gitignore](file:///C:/Users/Administrator/OneDrive/Desktop/nylrionstudios/.gitignore), [render.yaml](file:///C:/Users/Administrator/OneDrive/Desktop/nylrionstudios/render.yaml), [RENDER-DEPLOY.md](file:///C:/Users/Administrator/OneDrive/Desktop/nylrionstudios/RENDER-DEPLOY.md), [security.js](file:///C:/Users/Administrator/OneDrive/Desktop/nylrionstudios/server/middleware/security.js), and [auth.js](file:///C:/Users/Administrator/OneDrive/Desktop/nylrionstudios/server/middleware/auth.js) (without reading `.env` secrets; `.env` is not present in the workspace):
+Reviewed [server.js](file:///server.js), [server/app.js](file:///server/app.js), [server/config/env.js](file:///server/config/env.js), [.env.example](file:///.env.example), [.gitignore](file:///.gitignore), [render.yaml](file:///render.yaml), [RENDER-DEPLOY.md](file:///RENDER-DEPLOY.md), [security.js](file:///server/middleware/security.js), and [auth.js](file:///server/middleware/auth.js) (without reading `.env` secrets; `.env` is not present in the workspace):
 
 - **Security Controls Verified:**
   - `.env` and `.env.*` (except `.env.example`) are git-ignored; `ADMIN_PASSWORD_HASH` uses `scrypt$` salted hashing and `/api/admin/auth/login` fails closed (`HTTP 503`) if unconfigured (no default password).
@@ -101,7 +101,7 @@ Reviewed [server.js](file:///C:/Users/Administrator/OneDrive/Desktop/nylrionstud
 - **Release Blockers:** **None (`0` blockers found).**
 
 ### Required Production Deployment Checklist
-1. **Use Node.js `24` (`>= 22.5`) Runtime:** [server/db/database.js](file:///C:/Users/Administrator/OneDrive/Desktop/nylrionstudios/server/db/database.js#L3) imports built-in `node:sqlite` (`DatabaseSync`), which is stabilized in Node `24` (note that [package.json](file:///C:/Users/Administrator/OneDrive/Desktop/nylrionstudios/package.json#L49) still declares `"engines": { "node": ">=20" }`, whereas [RENDER-DEPLOY.md](file:///C:/Users/Administrator/OneDrive/Desktop/nylrionstudios/RENDER-DEPLOY.md#L6) recommends Node `24` — deploy on Node `24`, and optionally tighten `engines.node` in a future maintenance commit).
+1. **Use Node.js `24` (`>= 22.5`) Runtime:** [server/db/database.js](file:///server/db/database.js#L3) imports built-in `node:sqlite` (`DatabaseSync`), which is stabilized in Node `24` (note that [package.json](file:///package.json#L49) still declares `"engines": { "node": ">=20" }`, whereas [RENDER-DEPLOY.md](file:///RENDER-DEPLOY.md#L6) recommends Node `24` — deploy on Node `24`, and optionally tighten `engines.node` in a future maintenance commit).
 2. **Set Required Environment Variables:** Configure `NODE_ENV=production`, `TRUST_PROXY=true`, `CORS_ORIGIN` (production domain), persistent `SESSION_SECRET` (64-char hex), `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH` (generated via `npm run create-admin`), and `OPENAI_API_KEY` (if AI streaming is desired live instead of offline studio responses).
 3. **Configure Persistent Storage for SQLite:** Mount a persistent disk (e.g., `/var/data`) and set `SQLITE_PATH=/var/data/nylarion.db` so contact submissions, playtest registrations, discovery records, and admin updates persist across deployments.
 4. **Build Step Dependencies:** Run `npm install && npm run build` with devDependencies installed (`vite`, `typescript`, `@vitejs/plugin-react` live in `devDependencies`), then start with `npm start` (`node server.js`).

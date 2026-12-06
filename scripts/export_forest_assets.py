@@ -27,8 +27,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 from catalog_scan import parse_blend  # noqa: E402
 
-PINE_ZIP = pathlib.Path(r"C:\Users\Administrator\Downloads\pine_forest.zip")
-VERDANT_ZIP = pathlib.Path(r"C:\Users\Administrator\Downloads\verdant_trail.zip")
+PINE_ZIP = pathlib.Path(r"<local-user-path>")
+VERDANT_ZIP = pathlib.Path(r"<local-user-path>")
 
 MODEL_OUT = ROOT / "public" / "models" / "forest"
 MODEL_TEX_OUT = MODEL_OUT / "textures"

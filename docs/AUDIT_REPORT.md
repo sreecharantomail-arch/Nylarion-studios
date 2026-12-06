@@ -1,7 +1,7 @@
 # Nylarion Studios — Existing Repository & Studio Asset Audit Report
 
 **Audit Date:** 2026-12-01  
-**Baseline Source:** `C:\Users\Administrator\OneDrive\Desktop\Nylarion-studios-main` (preserved intact on disk and committed as baseline `c7db65f` in `nylrionstudios`)  
+**Baseline Source:** `<local-user-path>` (preserved intact on disk and committed as baseline `c7db65f` in `nylrionstudios`)  
 **Sibling Studio Projects Verified:** `HIDZY` (Godot 4.7), `open world horse game` / `Equinox` (Unreal Engine 5.8), Desktop media/3D assets  
 **Official Contact:** `nylarionstudios@gmail.com`  
 **Production Hosting Target:** Render Web Service (`render.yaml`, `https://nylarion-studios.onrender.com/`)
@@ -55,9 +55,9 @@
 
 | Project | Verified Local Source | Engine / Stack | Verified Status |
 |---|---|---|---|
-| **HIDZY** | `C:\Users\Administrator\OneDrive\Desktop\HIDZY` | Godot `4.7.2` (`gl_compatibility`, Jolt Physics), Kotlin Android v2 plugins (`HidzyKeystore`, `HidzyAdMob`, `HidzyClarity`), Node.js `24` / TypeScript / Fastify / SQLite WAL | **Testing Ready / Pre-Release (`v1.0.0`)** — `14/14` Godot suites & `28/28` control server tests documented passing; pending release keystore, live HTTPS/WSS server, AdMob release IDs, hosted Privacy Policy URL, physical device sign-off. |
-| **Equinox** | `C:\Users\Administrator\OneDrive\Desktop\open world horse game` | Unreal Engine `5.8` C++ (`EnhancedInput`, `GameplayAbilities`, `PCG`, `Niagara`, `Water`, `Landmass`) | **Active Development / Prototype** — Core C++ subsystems (`Horse`, `AI`, `World`, `Wildlife`, `Quest`, `Save`, `UI`), `DA_MeadowRunner` breed config, `MainMenu.umap`, Python asset/test scripts (`phase11`/`phase12`). |
-| **NEMESIS** | `C:\Users\Administrator\OneDrive\Desktop\NEMESIS AI FIGHTING game looks.png` | Concept stage (AI fighting game UI wireframe) | **Concept / Pre-Production** — Early screen flow sketch (`name`, `characters`, `start`, `multi palyer`, `private room`, `final boss`); engine and release details unconfirmed. |
+| **HIDZY** | `<local-user-path>` | Godot `4.7.2` (`gl_compatibility`, Jolt Physics), Kotlin Android v2 plugins (`HidzyKeystore`, `HidzyAdMob`, `HidzyClarity`), Node.js `24` / TypeScript / Fastify / SQLite WAL | **Testing Ready / Pre-Release (`v1.0.0`)** — `14/14` Godot suites & `28/28` control server tests documented passing; pending release keystore, live HTTPS/WSS server, AdMob release IDs, hosted Privacy Policy URL, physical device sign-off. |
+| **Equinox** | `<local-user-path> world horse game` | Unreal Engine `5.8` C++ (`EnhancedInput`, `GameplayAbilities`, `PCG`, `Niagara`, `Water`, `Landmass`) | **Active Development / Prototype** — Core C++ subsystems (`Horse`, `AI`, `World`, `Wildlife`, `Quest`, `Save`, `UI`), `DA_MeadowRunner` breed config, `MainMenu.umap`, Python asset/test scripts (`phase11`/`phase12`). |
+| **NEMESIS** | `<local-user-path> AI FIGHTING game looks.png` | Concept stage (AI fighting game UI wireframe) | **Concept / Pre-Production** — Early screen flow sketch (`name`, `characters`, `start`, `multi palyer`, `private room`, `final boss`); engine and release details unconfirmed. |
 
 **Local Development Hardware:** Windows, 8 GB RAM, integrated GPU — requires adaptive graphics tiers (`Low`, `Medium`, `High`), compressed/lightweight 3D meshes, lazy-loaded routes/scenes, and background loop pausing.
 

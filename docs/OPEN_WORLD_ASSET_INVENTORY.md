@@ -12,7 +12,7 @@
 
 ## 1. Local Archive Audit (Originals Preserved Untouched)
 
-All four Poly Haven collections in `C:\Users\Administrator\Downloads\` and the local UE5 horse project on Desktop were scanned recursively without modifying any source ZIP or project directory:
+All four Poly Haven collections in `<local-user-path>` and the local UE5 horse project on Desktop were scanned recursively without modifying any source ZIP or project directory:
 
 | Local Source | Size | Contents Audited | Web/Three.js Accessibility | Action Taken |
 | :--- | :--- | :--- | :--- | :--- |

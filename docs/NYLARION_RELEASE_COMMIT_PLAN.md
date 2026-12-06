@@ -17,7 +17,7 @@ Key audit findings:
 - **Zero broken asset or source references:** All `101` `HEAD` `.glb` paths (`100` modified + `1` unmodified `public/models/nylarion-horse-preview.glb`) and all `42` new `.glb` paths exist on disk with **zero external image URIs** (`0` across all `143` `.glb` files). Zero source files reference any deleted `public/models/*/textures/*` path.
 - **Zero hardcoded secrets or workstation paths in source changes:** Static diff and new-file scans of `src/` and `package.json` returned zero matches (`SRC_SECRET_LOCALPATH_HITS=[]`).
 - **One critical staging hazard identified:** `.agents/mcp_config.json` (`374` bytes, local Blender MCP workstation configuration) is currently untracked (`??`) and is **not** ignored by `.gitignore`. Running an unscoped `git add -A` or `git add .` from repository root would stage it accidentally. Scoped staging commands below exclude `.agents/` completely.
-- **Note on prior count wording:** [docs/NYLARION_RELEASE_READINESS_REPORT.md](file:///c:/Users/Administrator/OneDrive/Desktop/nylrionstudios/docs/NYLARION_RELEASE_READINESS_REPORT.md) noted "99" modified GLBs; the exact count from `git status -u --porcelain` is **100** modified GLBs (`1` root + `21` castles + `26` forest + `9` open-world + `21` planet + `22` wildlife), totaling `131` modified (`M`) files alongside `27` source files, `2` package manifest/lock files, and `2` preview PNGs.
+- **Note on prior count wording:** [docs/NYLARION_RELEASE_READINESS_REPORT.md](file:///docs/NYLARION_RELEASE_READINESS_REPORT.md) noted "99" modified GLBs; the exact count from `git status -u --porcelain` is **100** modified GLBs (`1` root + `21` castles + `26` forest + `9` open-world + `21` planet + `22` wildlife), totaling `131` modified (`M`) files alongside `27` source files, `2` package manifest/lock files, and `2` preview PNGs.
 
 ---
 
@@ -128,12 +128,12 @@ Exact count reconciliation:
 
 | File / Path | Classification | Reason to Exclude | Git Ignore Status |
 | --- | --- | --- | --- |
-| `.agents/mcp_config.json` (`374` bytes) | Local developer config | Contains machine-specific local Blender/MCP configuration (`C:/AI-Studio/...`, `127.0.0.1:9876`) | **NOT IGNORED by `.gitignore`** (must exclude manually) |
+| `.agents/mcp_config.json` (`374` bytes) | Local developer config | Contains machine-specific local Blender/MCP configuration (`<ai-studio-assets>/...`, `127.0.0.1:9876`) | **NOT IGNORED by `.gitignore`** (must exclude manually) |
 | `.env`, `.env.local`, `.env.production` | Local environment / secrets | Environment-specific secrets; `.env` is currently absent in repo | Ignored (`.gitignore:2`, `.gitignore:3`) |
 | `dist/` (`261` files, `45.94 MB`) | Build output | Reproducible Vite production bundle generated at build/deploy time | Ignored (`.gitignore:8`) |
 | `server/data/nylarion.db`, `.db-wal`, `.db-shm` | Local SQLite state | Local development database and WAL/SHM files | Ignored (`.gitignore:9-11`) |
 | `server/uploads/*` (except tracked `.gitkeep`) | Runtime upload artifacts | User/test upload scratch directory | Ignored (`.gitignore:12`) |
-| `C:\Users\Administrator\.gemini\antigravity\brain\4480a1ca-d040-4d9d-84e6-fa3b39b0eadd\scratch\` | QA / backups / screenshots | Outside Git repository; preserves rollback backups and QA artifacts | External to Git working tree |
+| `<scratch-dir>\` | QA / backups / screenshots | Outside Git repository; preserves rollback backups and QA artifacts | External to Git working tree |
 
 Verified `git check-ignore -v` output on local/generated patterns:
 - `.env` -> `.gitignore:2:.env`
@@ -166,7 +166,7 @@ All `297` pending deletions are inside four loose texture folders that have alre
    - `HEAD_GLB_COUNT=101`, `MISSING_ON_DISK=[]`, `DISK_GLB_EXTERNAL_IMAGES=[]`, `UNTRACKED_GLB_COUNT=42`, `WITH_EXTERNAL_IMAGES=[]`. Every single `.glb` on disk uses embedded buffer views (`bufferView`) rather than external `textures/*` URIs.
 2. **Codebase Reference Audit (`FULL_PATH_CODE_REFS_TO_DELETED=[]`):**
    - Scanned all `.ts`, `.tsx`, `.js`, `.jsx`, `.html`, `.css`, `.json` files in `src/`, `server/`, `index.html`, and `vite.config.ts` for all `297` deleted `/models/*/textures/*` paths: **zero matches**.
-   - Note on basename overlaps: [PlanetTerrainMesh.tsx](file:///c:/Users/Administrator/OneDrive/Desktop/nylrionstudios/src/three/planet/PlanetTerrainMesh.tsx) loads `coral_ground_02_diff.jpg` and `glacier_ice_diff.jpg` from `/assets/planet/textures/` (not `/models/planet/textures/`). All `9` terrain texture/array paths in `PlanetTerrainMesh.tsx` and all `5` paths in [ForestTerrainMesh.tsx](file:///c:/Users/Administrator/OneDrive/Desktop/nylrionstudios/src/three/forest/ForestTerrainMesh.tsx) (`/assets/forest/textures/...`) were confirmed present on disk (`exists: true`).
+   - Note on basename overlaps: [PlanetTerrainMesh.tsx](file:///src/three/planet/PlanetTerrainMesh.tsx) loads `coral_ground_02_diff.jpg` and `glacier_ice_diff.jpg` from `/assets/planet/textures/` (not `/models/planet/textures/`). All `9` terrain texture/array paths in `PlanetTerrainMesh.tsx` and all `5` paths in [ForestTerrainMesh.tsx](file:///src/three/forest/ForestTerrainMesh.tsx) (`/assets/forest/textures/...`) were confirmed present on disk (`exists: true`).
 3. **29 Unlinked Deleted Files (`public/models/forest/textures/`):**
    - Explicitly checked against `HEAD`, `d74ee16`, `HEAD~1` `.glb`s (`REF_MATCHES_IN_d74ee16=0`, `REF_MATCHES_IN_HEAD~1=0`) and all source files (`0` hits). These `29` textures (`boulder_01_*`, `dry_branches_*`, `fir_twig_*`, `jacaranda_leaves_diff_alpha.png`, `moss_01_diff_alpha.png`, `pine_cover_*`, `pine_twig_*`, `rock_face_*`, `rock_moss_02_*`, `shrub_03_*`, `shrub_04_*`) were pre-transformation orphaned files left behind when commits `53ac86a` and `d74ee16` introduced `boulder_granite.glb`, `fir_hero_01.glb` (`fir_bough_baked`), `jacaranda_tree.glb` (`jacaranda_blossom_diff_alpha.png`), `cliff_gorge.glb`/`cliff_wall.glb`, `shrub_flower.glb`, and `shrub_woodland.glb`.
 4. **11 GLBs With Reduced Embedded Image Count vs `HEAD` (`HEAD` -> `DISK`):**
@@ -181,7 +181,7 @@ All `297` pending deletions are inside four loose texture folders that have alre
 
 1. **Git Object Database (`HEAD` `cda8698`):**
    - All `131` modified files (`M`) and all `297` deleted files (`D`) remain intact in Git `HEAD` (`cda869818c5c38fa0ec46d85d3987dc59b3c3b3b`). None of the pending deletions are irreversible before committing, and Git history remains intact even after committing.
-2. **External Scratch Backups (`C:\Users\Administrator\.gemini\antigravity\brain\4480a1ca-d040-4d9d-84e6-fa3b39b0eadd\scratch\backups\`):**
+2. **External Scratch Backups (`<scratch-dir>\backups\`):**
    Verified present outside the repository on disk:
    - `tex_b2f/` -> `239` files, `35.19 MB`
    - `orphaned_tex/` -> `231` files, `34.79 MB`
@@ -215,7 +215,7 @@ Do **not** delete scratch backups until the release tag/commit is verified pushe
 ## 6. Recommended Git Commands (`DO NOT RUN WITHOUT USER APPROVAL`)
 
 > [!IMPORTANT]
-> The commands below are **for review and manual execution only after explicit user authorization**. Zero commands below have been executed. Run them in PowerShell from `C:\Users\Administrator\OneDrive\Desktop\nylrionstudios`.
+> The commands below are **for review and manual execution only after explicit user authorization**. Zero commands below have been executed. Run them in PowerShell from `.`.
 
 ### Step 1 — Stage Scoped Production Changes, Assets, Deletions & Documentation
 

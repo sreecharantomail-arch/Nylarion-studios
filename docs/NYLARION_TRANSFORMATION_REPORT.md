@@ -1,9 +1,9 @@
 # Nylarion Studios — Complete Cinematic Realism Transformation Report
 
-**Master Specification:** [NYLARION_COMPLETE_REALISM_TRANSFORMATION_PLAN.md](file:///c:/Users/Administrator/OneDrive/Desktop/nylrionstudios/docs/NYLARION_COMPLETE_REALISM_TRANSFORMATION_PLAN.md)  
-**Stage 2 Performance Baseline:** [PERFORMANCE_STABILIZATION_REPORT.md](file:///c:/Users/Administrator/OneDrive/Desktop/nylrionstudios/docs/PERFORMANCE_STABILIZATION_REPORT.md)  
+**Master Specification:** [NYLARION_COMPLETE_REALISM_TRANSFORMATION_PLAN.md](file:///docs/NYLARION_COMPLETE_REALISM_TRANSFORMATION_PLAN.md)  
+**Stage 2 Performance Baseline:** [PERFORMANCE_STABILIZATION_REPORT.md](file:///docs/PERFORMANCE_STABILIZATION_REPORT.md)  
 **Hardware Reference:** `Intel(R) UHD Graphics (0x00009B41) Direct3D11 vs_5_0 ps_5_0` (Headless Chrome via ANGLE D3D11)  
-**Asset & Code Backup Archives:** `C:\Users\Administrator\.gemini\antigravity\brain\4480a1ca-d040-4d9d-84e6-fa3b39b0eadd\scratch\backups\` (`master_start_i1_1`, `models_b2f`, `tex_b2f`, `models_cde`, `models_h`, `orphaned_tex`)
+**Asset & Code Backup Archives:** `<scratch-dir>\backups\` (`master_start_i1_1`, `models_b2f`, `tex_b2f`, `models_cde`, `models_h`, `orphaned_tex`)
 
 ---
 

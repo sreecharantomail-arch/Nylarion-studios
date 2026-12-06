@@ -112,8 +112,8 @@ Methodology (`master_bench.mjs`): 3 independent solo browser runs per tier/viewp
 
 ## 5. Changes Made, Backup Locations & SHA-256 Hashes
 
-**Pre-optimization backups:** `C:\Users\Administrator\.gemini\antigravity\brain\4480a1ca-d040-4d9d-84e6-fa3b39b0eadd\scratch\backups\performance_stabilization\2026-12-06_025852\src\three\planet\`  
-**Final snapshot backups:** `C:\Users\Administrator\.gemini\antigravity\brain\4480a1ca-d040-4d9d-84e6-fa3b39b0eadd\scratch\backups\performance_stabilization\final_modified_snapshot\src\three\planet\`
+**Pre-optimization backups:** `<scratch-dir>\backups\performance_stabilization\2026-12-06_025852\src\three\planet\`  
+**Final snapshot backups:** `<scratch-dir>\backups\performance_stabilization\final_modified_snapshot\src\three\planet\`
 
 | File | Original SHA-256 (Pre-Opt Stage 2) | Final SHA-256 | Summary of Change & Rationale |
 |---|---|---|---|
@@ -139,7 +139,7 @@ Methodology (`master_bench.mjs`): 3 independent solo browser runs per tier/viewp
 
 ## 7. Visual Verification
 
-All 9 before/after pairs were captured and visually inspected under `C:\Users\Administrator\.gemini\antigravity\brain\4480a1ca-d040-4d9d-84e6-fa3b39b0eadd\scratch\qa\master\`:
+All 9 before/after pairs were captured and visually inspected under `<scratch-dir>\qa\master\`:
 
 1. **Desktop Panoramic Royal Citadel (`HIGH`):** `baseline_01_desktop_panoramic.png` -> `final_01_desktop_panoramic.png`
 2. **Desktop Cottage Close-Up (`HIGH`):** `baseline_02_cottage_closeup.png` -> `final_02_cottage_closeup.png`

@@ -1,7 +1,7 @@
 # Nylarion Studios — 3D Enchanted Forest Delivery Report
 
 ## 1. Local Collection Discovery & Inspection Summary
-All four Poly Haven collections were inspected directly from `C:\Users\Administrator\Downloads\` without modifying the original ZIP archives:
+All four Poly Haven collections were inspected directly from `<local-user-path>` without modifying the original ZIP archives:
 
 | Collection | Archive Size | Scene / Format | Inspected Assets | Extraction Path Used |
 | --- | --- | --- | --- | --- |

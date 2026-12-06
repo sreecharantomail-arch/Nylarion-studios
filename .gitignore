@@ -16,11 +16,12 @@ server/uploads/*
 test-results/
 playwright-report/
 
-# OS & IDE
+# OS, IDE & local agent configs
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
+.agents/
 *.log
 __pycache__/
 *.pyc

@@ -158,6 +158,6 @@ def scan_blend(zip_path, blend_name, is_zstd):
 
 
 if __name__ == "__main__":
-    scan_blend(r"C:\Users\Administrator\Downloads\pine_forest.zip", "polyhaven_pine_fir_forest.blend", False)
-    scan_blend(r"C:\Users\Administrator\Downloads\verdant_trail.zip", "verdant_trail.blend", True)
+    scan_blend(r"<local-user-path>", "polyhaven_pine_fir_forest.blend", False)
+    scan_blend(r"<local-user-path>", "verdant_trail.blend", True)
 
